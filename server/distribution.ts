@@ -34,6 +34,7 @@ export const launcherMeta = z.strictObject({
 })
 export const launcherCatalog = z.strictObject({
   direct: checksum,
+  directVersion: version.optional(),
   entry: z.strictObject({ sha256: checksum, version }).optional(),
   entries: z
     .array(
@@ -245,7 +246,7 @@ export class Distribution {
     const outer = await unzip(preview?.direct ?? (await this.control.addons.download('direct')).bytes, 12 * 1024 ** 2)
     const direct = outer.get(directPath)
     if (!direct || sha(direct) !== catalog.direct) unavailable()
-    add(await packet('Zhuguang-Direct', '1.0.0', new Map([[directPath, direct]]), []))
+    add(await packet('Zhuguang-Direct', catalog.directVersion ?? '1.0.0', new Map([[directPath, direct]]), []))
     if (catalog.entry) {
       const { sha256, version } = catalog.entry
       const dll = await fixed(dir, sha256 + '.dll', 1024 ** 2, sha256)

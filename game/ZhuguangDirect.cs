@@ -13,7 +13,7 @@ using WebSocketSharp;
 
 // The plug-in ID is a compatibility identifier, never a network address.
 // A build handles one exact origin. Other rooms use Nebula's original logic.
-[BepInPlugin(Id, "Zhuguang Direct", "1.0.0")]
+[BepInPlugin(Id, "Zhuguang Direct", "1.0.2")]
 [BepInDependency("dsp.nebula-multiplayer", BepInDependency.DependencyFlags.HardDependency)]
 public sealed class ZhuguangDirect : BaseUnityPlugin
 {
@@ -29,6 +29,8 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
         log = Logger;
         hooks = new Harmony(Id);
         Install(hooks);
+        if (!AdvisorMemory.Install(hooks, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), GateSite.Slot))
+            log.LogWarning("Advisor history is unavailable. Using the game's default reminders.");
         log.LogInfo("Zhuguang WSS ready");
     }
 
@@ -49,6 +51,7 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
     private void OnDestroy()
     {
         ready = false;
+        AdvisorMemory.Reset();
         if (hooks != null) hooks.UnpatchSelf();
     }
 
@@ -61,6 +64,7 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
     private static bool Connect(string __0, int __2, bool __3, string __4, ref bool __result)
     {
         if (!Handles(__0, __2, __3)) return true;
+        AdvisorMemory.Reset();
         __result = false;
         try
         {
@@ -73,6 +77,7 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
             try
             {
                 Multiplayer.JoinGame(client);
+                AdvisorMemory.Bind(client);
                 __result = true;
             }
             finally

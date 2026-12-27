@@ -45,7 +45,7 @@ $null=New-Item -ItemType Directory -Path $destination
 $site=Join-Path $destination 'GateSite.g.cs'
 [IO.File]::WriteAllText($site,('internal static class GateSite { internal const string Origin = "'+$TrustedOrigin+'"; internal const string Slot = "'+$slot+'"; }'),[Text.Encoding]::ASCII)
 $direct=Join-Path $destination 'ZhuguangDirect.dll'
-& $csc /nologo /noconfig /warnaserror+ /optimize+ /target:library "/out:$direct" $refs /reference:System.dll /reference:System.Core.dll "$PSScriptRoot\ZhuguangDirect.cs" $site
+& $csc /nologo /noconfig /warnaserror+ /optimize+ /target:library "/out:$direct" $refs /reference:System.dll /reference:System.Core.dll "$PSScriptRoot\ZhuguangDirect.cs" "$PSScriptRoot\AdvisorMemory.cs" $site
 if($LASTEXITCODE){throw 'Direct plugin build failed'}
 $outputs=@($direct)
 if(!$DirectOnly){
