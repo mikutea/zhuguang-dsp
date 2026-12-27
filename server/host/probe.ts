@@ -217,6 +217,10 @@ try {
    cores = [Environment]::ProcessorCount; network = $adapters } | ConvertTo-Json -Depth 4 -Compress
 `
 
+// A read can lose the process between the CIM snapshot and Get-Process.
+// Keep observation errors distinct from action failures and invalid save paths.
+export class ProbeReadError extends HostError {}
+
 const run = promisify(execFile)
 export function windowsProbe(options: WindowsOptions, checkTask = false): Probe {
   check(process.platform === 'win32' && process.env.SystemRoot, '真实宿主仅支持 Windows。')
@@ -249,11 +253,8 @@ export function windowsProbe(options: WindowsOptions, checkTask = false): Probe 
       return reading.parse(JSON.parse(stdout))
     } catch {
       signal?.throwIfAborted()
-      throw new HostError(
-        start
-          ? '未确认启动任务已执行，请核对任务归属、配置及进程。'
-          : '无法确认受管游戏进程，请核对路径、权限和多实例状态。'
-      )
+      if (start) throw new HostError('未确认启动任务已执行，请核对任务归属、配置及进程。')
+      throw new ProbeReadError('无法确认受管游戏进程，请核对路径、权限和多实例状态。')
     }
   }
 }

@@ -20,7 +20,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { createHost, demoHistory, ensureDemoRoot, validateDemoRestore } from './index.js'
 import { readLogs } from './logs.js'
 import { createWindows, rates } from './windows.js'
-import { taskPattern, type Reading, type WindowsOptions } from './probe.js'
+import { ProbeReadError, taskPattern, type Reading, type WindowsOptions } from './probe.js'
 
 const temp = resolve(tmpdir())
 const workspace = await mkdtemp(join(temp, 'dyson-host-spec-'))
@@ -256,9 +256,15 @@ async function fixture() {
   const initial = { ...state.proc! }
   const inspections: { start: boolean; checkTask?: boolean }[] = []
   let cleanup = 0
+  const exitReads: (Error | (() => void))[] = []
   const host = createWindows(cfg, async (start, _signal, checkTask) => {
     inspections.push({ start, checkTask })
     if (start) Object.assign(state, { proc: { ...initial }, taskBusy: true, taskReady: false })
+    if (cleanup && exitReads.length) {
+      const next = exitReads.shift()!
+      if (next instanceof Error) throw next
+      next()
+    }
     if (cleanup && --cleanup === 0) Object.assign(state, { taskBusy: false, taskReady: true })
     return structuredClone(state)
   })
@@ -416,7 +422,7 @@ async function fixture() {
       )
     }
   }
-  return { cfg, dir, host, state, sid, initial, frame, heartbeat, actions, respond, inspections }
+  return { cfg, dir, host, state, sid, initial, frame, heartbeat, actions, respond, inspections, exitReads }
 }
 
 test('bound signed frames differ from process-only, offline and stale status', async () => {
@@ -555,6 +561,39 @@ test('a stop needs both an authentic receipt and observed exit, never force-kill
   assert.equal((await f.host.sample()).state, 'stopped')
   await f.host.start()
   assert.equal(f.inspections.filter(item => item.start).length, 1)
+})
+
+test('a missed process read after signed stop is retried without issuing a second command', async () => {
+  const f = await fixture()
+  await Promise.all([f.host.save(AbortSignal.timeout(5000)), f.respond('save')])
+  f.exitReads.push(new ProbeReadError('process disappeared during read'))
+  await Promise.all([f.host.stop(AbortSignal.timeout(6500)), f.respond('stop')])
+  assert.equal(f.exitReads.length, 0)
+  assert.equal(f.state.taskBusy, false)
+  assert.equal((await f.host.sample()).state, 'stopped')
+  assert.equal(f.inspections.some(item => item.start), false)
+  assert.equal((await readdir(join(f.dir, 'receipts'))).length, 2)
+  assert.deepEqual(await readdir(join(f.dir, 'requests')), [])
+})
+
+test('exit observation never accepts repeated failures, another process or an invalid path', async () => {
+  for (const variant of ['unavailable', 'replaced', 'unknown-task', 'path'] as const) {
+    const f = await fixture()
+    await Promise.all([f.host.save(AbortSignal.timeout(5000)), f.respond('save')])
+    if (variant === 'path') f.exitReads.push(new Error('invalid path'))
+    else {
+      f.exitReads.push(new ProbeReadError('lost process'))
+      if (variant === 'unavailable') f.exitReads.push(new ProbeReadError('still unavailable'))
+      else if (variant === 'unknown-task') f.exitReads.push(() => { f.state.taskManaged = false })
+      else f.exitReads.push(() => { f.state.proc = { ...f.initial, started: f.initial.started + 1 } })
+    }
+    const expected = variant === 'unavailable' ? /仍无法核实进程/u
+      : variant === 'replaced' ? /其他游戏实例/u
+        : variant === 'unknown-task' ? /收尾状态/u : /无法核对宿主文件/u
+    await assert.rejects(Promise.all([f.host.stop(AbortSignal.timeout(5000)), f.respond('stop')]), expected)
+    assert.equal(f.inspections.some(item => item.start), false)
+    assert.deepEqual(await readdir(join(f.dir, 'requests')), [])
+  }
 })
 
 test('empty signed roster and -1 metrics require current Nebula and game pause evidence', async () => {
