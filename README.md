@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.0.0-rc.29/Zhuguang-Host-1.0.0-rc.29-win-x64.zip"><img src="docs/images/link-host.webp" width="200" alt="下载服主版 ZIP"></a>
-  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.0.0-rc.29/Zhuguang-LAN-1.0.0-win-x64.zip"><img src="docs/images/link-player.webp" width="200" alt="下载局域网玩家版 ZIP"></a>
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.0.0-rc.30/Zhuguang-Host-1.0.0-rc.30-win-x64.zip"><img src="docs/images/link-host.webp" width="200" alt="下载服主版 ZIP"></a>
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.0.0-rc.30/Zhuguang-LAN-1.0.0-win-x64.zip"><img src="docs/images/link-player.webp" width="200" alt="下载局域网玩家版 ZIP"></a>
   <a href="#交给-ai-部署"><img src="docs/images/link-ai.webp" width="200" alt="交给 AI 部署"></a>
 </p>
 

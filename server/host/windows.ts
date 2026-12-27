@@ -6,7 +6,7 @@ import type { Host, HostMetrics, HostSave } from '../../shared/host.js'
 import { request } from './actions.js'
 import { check, HostError, iso, missing, plainDirectory } from './io.js'
 import { readLogs } from './logs.js'
-import type { Probe, Reading, WindowsOptions } from './probe.js'
+import { ProbeReadError, type Probe, type Reading, type WindowsOptions } from './probe.js'
 import { bridgeKey, ready, type Identity } from './protocol.js'
 import { confirmPause } from './paused.js'
 import { snapshot, unavailable } from './snapshot.js'
@@ -216,9 +216,27 @@ export function createWindows(options: WindowsOptions, probe: Probe): Host {
         protectedPid = null
         await request(options, proc, 'stop', undefined, signal)
         const until = performance.now() + 90_000
+        // The stop receipt is authenticated. Retry one failed read during exit,
+        // never the stop command. A missing reading cannot prove a safe exit.
+        let interrupted = false
         while (performance.now() < until) {
-          const next = await inspect(false, signal)
-          if (!next.proc && !next.taskBusy) return
+          let next: Reading
+          try {
+            next = await inspect(false, signal)
+          } catch (error) {
+            signal?.throwIfAborted()
+            if (!(error instanceof ProbeReadError)) throw error
+            if (interrupted)
+              throw new HostError('游戏已确认退出请求，但仍无法核实进程。请刷新状态后核对，勿重复停服。')
+            interrupted = true
+            await delay(1100, undefined, { signal })
+            continue
+          }
+          if (!next.proc && !next.taskBusy) {
+            check(!interrupted || (next.taskManaged && !next.legacyRestore),
+              '游戏已确认退出请求，但无法核实启动任务的收尾状态。请刷新状态后核对。')
+            return
+          }
           check(!next.proc || same(proc, next.proc), '退出后检测到其他游戏实例，请人工核对状态。')
           await delay(1100, undefined, { signal })
         }
