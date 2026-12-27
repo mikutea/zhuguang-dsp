@@ -146,7 +146,10 @@ try {
     Assert-SetupTest ($ui.Scroll.ScrollableHeight -gt 0 -and $ui.Scroll.ViewportHeight -gt 160 -and
         $ui.Next.ActualWidth -gt 100 -and $ui.Game.ActualWidth -gt 180 -and $ui.IP.TabIndex -lt $ui.GamePort.TabIndex -and
         $ui.Game.TabIndex -lt $ui.PickGame.TabIndex -and $ui.Again.TabIndex -lt $ui.Next.TabIndex) 'scroll and tab order on narrow displays'
-    $ui.IP.Text='127.0.0.1'
+    $editor=$ui.IP.Template.FindName('PART_EditableTextBox',$ui.IP)
+    Assert-SetupTest ($editor -and !$editor.IsReadOnly) 'LAN template keeps the native editor'
+    $editor.Text='127.0.0.1'
+    Assert-SetupTest ($ui.IP.Text -ceq $editor.Text) 'manual LAN input reaches the form'
     Assert-SetupRefused { Read-ZgForm $ui } 'loopback for LAN'
     $ui.IP.Text=$private
     foreach ($badPort in @('0','65536',$ui.Port.Text,'8e3')) {
@@ -161,6 +164,8 @@ try {
     Assert-SetupTest ($ui.Job.Process.StartInfo.Arguments -notmatch '--origin|--join|--device-gate') 'stale HTTPS fields excluded'
     Complete-SetupFixture $ui $runtime Preview $marker
     Assert-SetupTest (!$ui.Result.Text.Contains($marker) -and $ui.Page -eq 'Review' -and ![IO.Directory]::Exists($base)) 'preview no writes or password'
+    Assert-SetupTest ($ui.LanAddress.Visibility -eq 'Visible' -and $ui.PlayerAddress.IsReadOnly -and
+        $ui.PlayerAddress.Text -ceq ($private+':8469') -and $ui.PlayerAddress.TabIndex -lt $ui.Result.TabIndex) 'review isolates the player address'
     Invoke-ZgStep $ui $runtime
     Assert-SetupTest ($ui.Password.SecurePassword.Length -eq 0 -and $ui.Again.SecurePassword.Length -eq 0) 'cleared password boxes'
     Complete-SetupFixture $ui $runtime Apply $marker
@@ -190,6 +195,8 @@ try {
     Invoke-ZgStep $ui $runtime
     Complete-SetupFixture $ui $runtime Doctor $marker
     Assert-SetupTest ($ui.Next.Content -ceq '完成' -and $ui.Plan.Existing) 'existing cannot start'
+    Assert-SetupTest (!$ui.PlayerAddress.Text -and $ui.LanAddress.Visibility -eq 'Collapsed' -and
+        $ui.Progress.Visibility -eq 'Collapsed') 'read-only checks do not reuse new-server details'
     Assert-SetupRefused { Start-ZgWork $runtime $ui.Plan Preview } 'existing cannot be set up'
     Assert-SetupRefused { Assert-ZgNewInstance $ui.Plan } 'existing cannot be started'
     Assert-SetupTest ((Get-ZgFingerprint $created.Config) -ceq $prior) 'existing unchanged'

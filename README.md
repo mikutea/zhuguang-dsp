@@ -61,16 +61,18 @@ AI 从 [AGENTS.md](AGENTS.md) 和 [部署手册](docs/ai-deploy.md) 开始。在
 **房主用自己的电脑管理，朋友用玩家版导入房间包。** 网页面板只监听本机，朋友连接的是 Nebula 游戏端口。每个世界都有自己的配置、档案和密钥。
 
 <p align="center">
-  <a href="docs/images/setup.webp"><img src="docs/images/setup.webp" width="284" alt="房主建服向导，选择局域网联机并填写本机 IPv4 和游戏端口"></a>
-  <a href="docs/images/lan.webp"><img src="docs/images/lan.webp" width="492" alt="玩家局域网启动器，选择房间包、核验摘要、按需导入个人档案"></a>
+  <a href="docs/images/setup.webp"><img src="docs/images/setup.webp" width="301" alt="房主建服向导，选择局域网联机并填写本机 IPv4 和游戏端口"></a>
+  <a href="docs/images/lan.webp"><img src="docs/images/lan.webp" width="475" alt="玩家局域网启动器，选择房间包、核验摘要、按需导入个人档案"></a>
 </p>
+
+<p align="center"><sub>房主设置向导与玩家启动器 · 图中为演示数据，点击可放大</sub></p>
 
 **已有世界请先备份。** 同一次保存的 `.dsv`、`.server` 和已有的 `.moddsv` 要整组保留。用副本演练，避免同时运行两套面板管理同一个世界。
 
 1. **建服。** 运行 `Setup.cmd`，选「局域网联机」，填写这台电脑的内网 IPv4、实际游戏端口和独立目录。先预览，确认后创建。管理密码留在本机。
 2. **准备模组。** `Starter.cmd` 校验 [8 个基础包](docs/self-host-mods.md)。可导入本地原包，或确认从 Thunderstore 补下载。用 `Start.cmd` 打开面板，停服后在「模组」里预览安装。
 3. **接入游戏。** 准备好 Nebula 多人世界，保存退出并另存整组备份。按 [六步开服](docs/self-host.md) 用 `Host.cmd` 预览接入，核对游戏路径与计划任务后再执行。
-4. **邀请朋友。** 在「客户端」导出 `world.zglan`，私发给朋友，通过另一个可信渠道核对摘要。玩家选好房间包，复制地址，点「同步并启动」，进入游戏后在 Nebula 中手动加入。
+4. **邀请朋友。** 在「客户端」[导出房间包](docs/lan-owner.md#发给玩家) `world.zglan`，私发给朋友。通过另一个可信渠道发送完整 SHA-256。玩家确认来源和校验值后，复制地址，点「同步并启动」，在 Nebula 中手动加入。
 
 房间包不含房间密码。首次启动缺少模组引导时，由玩家确认安装，可按记录撤销。个人档案可选导入，原文件保留。更改地址或模组后，房主需重新导出房间包。
 

@@ -30,6 +30,8 @@ const trusted = [
   'docs/images/link-host.webp',
   'docs/images/link-player.webp',
   'docs/images/setup.webp',
+  'docs/images/lan-export.webp',
+  'docs/images/starlight.png',
   'docs/windows.md',
   'docs/host.md',
   'docs/vault.md',
@@ -108,7 +110,7 @@ async function walk(subdir) {
     }
     if (file.startsWith('dist/web/')) {
       if (
-        !/^dist\/web\/(?:index\.html|assets\/foundry-[\w-]{8}\.png|assets\/orbit-(?:sky|world|giant|terrain|works|nebula|crew)-[\w-]{8}\.webp|orbit\.(?:png|svg)|sunrise(?:-square|-portrait|-wide)?\.webp|earth-(?:clouds|lights)\.webp|assets\/[\w-]+-[\w-]{8}\.(?:js|css))$/.test(
+        !/^dist\/web\/(?:index\.html|assets\/foundry-[\w-]{8}\.png|assets\/orbit-(?:sky|world|giant|terrain|works|nebula|crew|lan)-[\w-]{8}\.webp|orbit\.(?:png|svg)|sunrise(?:-square|-portrait|-wide)?\.webp|earth-(?:clouds|lights)\.webp|assets\/[\w-]+-[\w-]{8}\.(?:js|css))$/.test(
           file
         )
       )
@@ -147,9 +149,9 @@ for (const name of [
   'dist/web/earth-clouds.webp'
 ])
   if (!files.has(name)) throw Error('缺少发布文件 ' + name)
-for (const layer of ['foundry']) {
+for (const layer of ['foundry', 'orbit-lan']) {
   const assets = [...files.keys()].filter(path => path.startsWith('dist/web/assets/' + layer + '-'))
-  const source = 'web/src/' + layer + '.png'
+  const source = 'web/src/' + layer + (layer === 'foundry' ? '.png' : '.webp')
   if (assets.length !== 1 || !files.get(assets[0]).equals(await load(source)))
     throw Error('请核对控制台图层 ' + layer)
 }

@@ -167,16 +167,17 @@ function Distribution({
   const manual = [
     '登录拥有《戴森球计划》的 Steam 账号。打开 r2modman，选择 Dyson Sphere Program。',
     '从 Import/Update 选择 Import new profile → From file，导入 Dyson-Zhuguang.r2z，等待模组安装完成。',
-    (ready ? '' : '如需通过域名直连，先向房主索取完整 ZIP。') +
-      '在 Settings → Locations 打开档案文件夹。合并直连 ZIP 内的 BepInEx 文件夹，确认 plugins 下有 ZhuguangDirect/ZhuguangDirect.dll。',
+    ...(lan ? [] : [
+      (ready ? '' : '如需通过域名直连，先向房主索取完整 ZIP。') +
+        '在 Settings → Locations 打开档案文件夹。合并直连 ZIP 内的 BepInEx 文件夹，确认 plugins 下有 ZhuguangDirect/ZhuguangDirect.dll。'
+    ]),
     '选择 Dyson-Zhuguang，点击 Start modded。在主菜单选择「多人游戏 → 加入游戏」，输入 ' +
-      address +
-      '。开启个人验证的服务器须改用逐光启动器同步后加入。'
+      address + (lan ? '。' : '。开启个人验证的服务器须改用逐光启动器同步后加入。')
   ]
   const steps = lan ? [
-    '从房主处获取 world.zglan 和逐光局域网版，将两份文件放在本机同一个新文件夹。',
-    '用可信渠道向房主核对完整 SHA-256。只加载你信任的模组包。',
-    '登录已拥有游戏的 Steam 账号。打开 Zhuguang-LAN.exe，确认模组后同步并启动。',
+    '解压逐光局域网版，把房主私发的 world.zglan 放到本机 Zhuguang-LAN.exe 旁。',
+    '先核对启动器来源。打开后，粘贴房主通过另一可信渠道提供的房间包 SHA-256，核对服名、地址和模组。',
+    '登录拥有游戏的 Steam 账号。确认信任后，先点「复制地址」，再点「同步并启动」。',
     '在「多人游戏 → 加入游戏」填入 ' + lan + '。如需房间密码，请单独向房主确认。'
   ] : released
     ? [
@@ -213,7 +214,7 @@ function Distribution({
         <Heading title="客户端分发">
           <Button
             icon={ScanLine}
-            tone={released ? 'normal' : 'accent'}
+            tone={released || lan ? 'normal' : 'accent'}
             onClick={() => {
               result.refetch()
               setChecking(true)
@@ -225,16 +226,18 @@ function Distribution({
             预览邀请说明
           </Button>
         </Heading>
-        <div className="client-address">
-          <div>
-            <strong>{name}</strong>
-            <span className="secondary">{seed ? '星团 ' + seed : '未填写星团'}</span>
+        {(!lan || issues.length > 0) && (
+          <div className="client-address">
+            <div>
+              <strong>{name}</strong>
+              <span className="secondary">{seed ? '星团 ' + seed : '未填写星团'}</span>
+            </div>
+            <span className="row">
+              {address}
+              <Copy text={address} label="复制地址" />
+            </span>
           </div>
-          <span className="row">
-            {address}
-            <Copy text={address} label="复制地址" />
-          </span>
-        </div>
+        )}
         {launcher}
         {released && configured.toLowerCase() !== address.toLowerCase() && (
           <Banner kind="warn">
@@ -242,6 +245,12 @@ function Distribution({
           </Banner>
         )}
         {local && !lan && <p className="small secondary">本机管理模式。若要让局域网玩家加入，请在设置中填写主机的内网 IPv4 和游戏端口。</p>}
+        {local && lan && !status.loading && (status.error || local.base !== data.settings.id) && (
+          <Banner kind="warn">
+            房间信息需要更新。{' '}
+            <button className="text-link" onClick={() => { status.refetch(); result.refetch() }}>重新核对</button>
+          </Banner>
+        )}
         {issues.length ? (
           <Banner kind="warn">
             {lan ? '局域网包和基础档案暂停分发。' : '直连包和基础档案暂停分发。'}{issues[0]}{' '}
@@ -249,16 +258,20 @@ function Distribution({
               核对模组
             </button>
           </Banner>
+        ) : local && lan ? (
+          <LanExport
+            key={JSON.stringify([local.base, local.revision, lan, data.settings.id, enabled.map(m => [m.id, m.version])])}
+            local={local}
+            name={name}
+            seed={seed}
+            mods={enabled.map(m => m.id + ' ' + (m.version || '版本未知'))}
+            disabled={!!status.error || local.base !== data.settings.id || status.loading || result.loading}
+          />
         ) : (
           <>
             <p className="secondary small">{compatibility} 手动安装时，清单变化后需重新下载并导入。</p>
             <div className="two packages">
               <div className="stack compact">
-                {local && lan ? (
-                  <LanExport key={local.base+'-'+local.revision} local={local}
-                    mods={enabled.map(m=>m.id+' '+(m.version ?? ''))}
-                    disabled={!!status.error || local.base !== data.settings.id || status.loading || result.loading}/>
-                ) : <>
                 <h3>
                   <PackageOpen />
                   Windows 直连包
@@ -273,7 +286,6 @@ function Distribution({
                 ) : (
                   <p>尚未接入完整 ZIP。房主可在私有配置里指定直连包及 SHA-256。</p>
                 )}
-                </>}
               </div>
               <div className="stack compact">
                 <h3>
@@ -305,8 +317,15 @@ function Distribution({
               <details className="route">
                 <summary>{lan ? '通过 r2modman 手动安装' : '手动导入直连包和基础档案'}</summary>
                 <p className="small secondary">{compatibility}</p>
+                {lan && !issues.length && profile && (
+                  <div className="lan-manual">
+                    <h3><FileArchive />基础档案</h3>
+                    <p>联网安装上游模组，可能缺少房主的本地修改。请先与房主核对版本。</p>
+                    <Package key={profile.sha256} kind="profile" archive={profile} />
+                  </div>
+                )}
                 <ol className="guide">
-                  {manual.filter((_,index)=>!lan || index!==2).map((text, i) => (
+                  {manual.map((text, i) => (
                     <li key={i}>{text}</li>
                   ))}
                 </ol>
