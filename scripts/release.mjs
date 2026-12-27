@@ -166,6 +166,21 @@ if (
   !/^\d+\.\d+\.\d+(?:-[a-z0-9]+(?:\.[a-z0-9]+)*)?$/i.test(version)
 )
   throw Error('应用和锁清单版本不一致。')
+if (!version.includes('-')) {
+  for (const project of ['launcher/lan/Lan.csproj', 'launcher/host/Launcher.csproj']) {
+    const source = (await load(project)).toString('utf8')
+    const versions = [...source.matchAll(/<Version>([^<]*)<\/Version>/g)]
+    if (versions.length !== 1 || versions[0][1] !== version)
+      throw Error('请统一正式版的控制台与启动器版本 ' + project)
+  }
+  const links = new Set(
+    [...files.get('README.md').toString('utf8').matchAll(/href="[^"]*\/releases\/download\/([^"]+)"/g)]
+      .map(match => match[1])
+  )
+  const expected = ['Zhuguang-Host-' + version + '-win-x64.zip', 'Zhuguang-LAN-' + version + '-win-x64.zip', 'SHA256SUMS.txt']
+  if (links.size !== expected.length || expected.some(file => !links.has('v' + version + '/' + file)))
+    throw Error('请更新 README 中的正式版下载地址和文件名。')
+}
 const example = JSON.parse(files.get('control.config.example.json'))
 if (
   example.passwordHash !== 'GENERATE_USING_CLI' ||
