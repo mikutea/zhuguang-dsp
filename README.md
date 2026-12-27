@@ -1,62 +1,117 @@
-# 逐光 · Zhuguang DSP
+<h1 align="center"><img src="docs/images/cover.webp" width="100%" alt="逐光 · Zhuguang DSP"></h1>
 
-为《戴森球计划》Nebula 联机服准备的 Windows 网页控制台、局域网启动器和可自建分发的在线启动器。你可以只在自己电脑上管理世界，也可以让同一局域网的朋友一起玩。每个世界使用房主自己的目录和身份，没有统一账号、中央大厅或默认连接服务器。
+<p align="center">
+  <strong>《戴森球计划》Nebula 联机工具</strong><br>
+  Windows x64 · 局域网联机无需域名
+</p>
 
-[下载 Windows 便携版与玩家端](https://github.com/mikutea/zhuguang-dsp/releases)　·　[六步开服](docs/self-host.md)　·　[交给 AI 部署](docs/ai-deploy.md)　·　[玩家怎么加入](docs/lan-player.md)
+<p align="center">
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.0.0-rc.29/Zhuguang-Host-1.0.0-rc.29-win-x64.zip"><img src="docs/images/link-host.webp" width="200" alt="下载服主版 ZIP"></a>
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.0.0-rc.29/Zhuguang-LAN-1.0.0-win-x64.zip"><img src="docs/images/link-player.webp" width="200" alt="下载局域网玩家版 ZIP"></a>
+  <a href="#交给-ai-部署"><img src="docs/images/link-ai.webp" width="200" alt="交给 AI 部署"></a>
+</p>
 
-| 你想做什么 | 下载什么 | 从哪里开始 |
-| --- | --- | --- |
-| 先看看面板 | `Zhuguang-Host-…-win-x64.zip` | 完整解压后双击 `Demo.cmd`。演示独立运行 |
-| 本机管理或在家联机 | 同上 | 双击 `Setup.cmd`。局域网选择本机内网 IPv4，无需域名 |
-| 作为玩家加入局域网 | `Zhuguang-LAN-…-win-x64.zip` | 从房主取得 `world.zglan`，分开核对摘要，打开 `Zhuguang-LAN.exe` |
-| 对外招募玩家、提供自动更新 | 服主便携版和对应版本源代码 | 配置自己的 [HTTPS 入口与启动器](docs/self-host-launcher.md) |
+<p align="center">
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases">校验值</a> ·
+  <a href="docs/self-host.md">六步开服</a> ·
+  <a href="docs/lan-player.md">玩家入门</a> ·
+  <a href="docs/ai-deploy.md">AI 手册</a>
+</p>
 
-首次下载请核对同一 Release 中的 `SHA256SUMS.txt` 和发布来源。Windows 启动器没有商业代码签名，遇到安全提示时先核对来源。不要关闭系统防护。游戏、Steam 账号、模组包、存档、签名密钥和房间密码均需自行准备或由各自房主提供。便携版不要求预装 Node.js。
+**先体验控制台**　校验并解压服主版，双击 `Demo.cmd` 即可进入演示世界。不会接入你的游戏。
+
+![逐光网页控制台演示环境，可查看在线人数、逻辑帧率、资源趋势和最近活动](docs/images/console.webp)
+
+| 你拿到了什么 | 从这里开始 |
+| --- | --- |
+| 一台准备开服的 Windows 电脑 | 解压 **Host 服主版**，双击 `Setup.cmd`。选「本机管理」或「局域网联机」，无需另装 Node.js |
+| 房主发来的 `world.zglan` | 用 **LAN 玩家版** 的 `Zhuguang-LAN.exe`。向房主单独核对房间包的完整 SHA-256 |
+| 站点发来的个人邀请 | 向该房主领取 **站点专用启动器**。先核对左上角的站点，再输入邀请 |
+
+> **下载须知**　当前为候选版。请从 [GitHub Releases](https://github.com/mikutea/zhuguang-dsp/releases) 核对来源和 `SHA256SUMS.txt`。启动器没有商业 Windows 代码签名，请勿关闭系统防护。请自备游戏、Steam 账号和 Nebula 等模组。不需要注册逐光账号。
 
 ## 交给 AI 部署
 
-把下面这段话发给能在你电脑上操作的 AI。只想在同一个内网玩，保留「局域网」即可。
+完整解压服主包，让能操作这台电脑的 AI 打开解压目录，复制下面这段话。只想本机管理或使用自有 HTTPS 站点时，替换第一行的模式即可。
 
-> 请在本机帮我部署逐光，使用无域名局域网模式。先读本目录的 AGENTS.md 和 docs/ai-deploy.md，运行只读检查。若发现旧服或存档，先保护原件并告诉我检查结果。请自动完成已授权的准备与验证，在写入游戏、注册任务、停服或开放网络前列出具体影响。我会在本机输入密码。不要读取或转发密钥，不要连开发者的服务器。完成后告诉我如何启动、邀请局域网朋友、更新和撤销，并列出还没实际验证的项目。
+```text
+请在本机部署逐光，选无域名局域网。
+先读 AGENTS.md 和部署手册
+docs/ai-deploy.md，做只读检查。
+发现旧服或存档，先保护原件并报告。
+只用我的服务器，不连开发者站点。
+请完成已授权的准备与验证。
+写入游戏、注册任务、停服或开放网络
+之前，先说清影响和回退办法。
+密码由我输入，请勿读取或转发密钥。
+最后说明启动、邀请、更新和撤销，
+并列出还没实测的项目。
+```
 
-只读入口在解压目录或已构建的源码根目录运行，使用 **Windows PowerShell 5.1 x64**。
+AI 从 [AGENTS.md](AGENTS.md) 和 [部署手册](docs/ai-deploy.md) 开始。在解压目录或已构建的源码根目录，用 Windows PowerShell 5.1 x64 运行默认检查。
 
 ```powershell
 .\scripts\windows\ai-deploy.ps1
 ```
 
-脚本默认只检查，不安装、不启服、不访问开发者服务。已有配置时只返回检查名和状态。需要本机管理或自有 HTTPS 时，把提示词里的「无域名局域网」改成相应模式。详见 [AI 部署手册](docs/ai-deploy.md) 和 [首次设置](docs/quick-start.md)。
+默认只报告本机检查项和状态，不安装、不开服、不访问开发者服务。看到 `pending` 时先按手册补齐缺项，看到 `blocked` 时先核对已有目录和冲突。
 
-## 只在局域网联机
+## 局域网联机
 
-1. 用 `Setup.cmd` 创建独立配置。选择「局域网联机」，保留管理端回环监听。`Starter.cmd` 校验已带入的基础模组，或在你确认后从 Thunderstore 补下载缺项。
-2. 通过 `Start.cmd` 打开面板，停服时先核对再安装模组。准备同一次保存的完整 Nebula 多人世界。退出游戏，备份世界后用 `Host.cmd` 预览并接入。
-3. 在「客户端」导出房间包并私发给朋友，另用可信渠道核对摘要。玩家无需注册，可导入原个人档案。操作引导见 [房主指南](docs/lan-owner.md) 与 [玩家指南](docs/lan-player.md)。
+**房主用自己的电脑管理，朋友用玩家版导入房间包。** 网页面板只监听本机，朋友连接的是 Nebula 游戏端口。每个世界都有自己的配置、档案和密钥。
 
-便携版预编译 Bridge 只支持与构建清单匹配的游戏和模组。遇到版本不匹配请按 [专服接入](docs/self-host-game.md) 用自己的游戏引用构建。无需把游戏文件上传。工具可以离线运行，Steam、游戏本身与第三方模组可能另有联网要求。
+<p align="center">
+  <a href="docs/images/setup.webp"><img src="docs/images/setup.webp" width="284" alt="房主建服向导，选择局域网联机并填写本机 IPv4 和游戏端口"></a>
+  <a href="docs/images/lan.webp"><img src="docs/images/lan.webp" width="492" alt="玩家局域网启动器，选择房间包、核验摘要、按需导入个人档案"></a>
+</p>
 
-## 服主能管理什么
+**已有世界请先备份。** 同一次保存的 `.dsv`、`.server` 和已有的 `.moddsv` 要整组保留。用副本演练，避免同时运行两套面板管理同一个世界。
 
-- **主机与世界**。查看在线玩家、游戏心跳、UPS、磁盘趋势与近期活动。管理动作排队执行，失败时提供任务记录。
-- **存档**。保护同一次保存的 `.dsv`、`.server` 与已有的 `.moddsv`，可做备份、[轮换与恢复演练](docs/vault.md)。新服默认关闭定时备份和自动重启。完成恢复验证后再按需开启。
-- **模组**。从 [8 个基础包](docs/self-host-mods.md) 开始，逐项核对版本、依赖和适用端。[跟随作者更新](docs/mod-follow.md) 提供审核与本服修订提示。初始局域网配置不会定时联网。
-- **申请与邀请**。自有站点可选择开启简洁玩家页。房主手工审核，申请人可选填或撤回 [联系方式](docs/contact.md)。控制台支持绑定后启用两步验证。启动器邀请控制分发，游戏连接需要另配 [个人入服验证](docs/entry.md) 才能按设备限制。
-- **玩家端**。通用 LAN 版只从房主分享的本地房间包同步。自有站点版由房主生成签名身份，可自动同步和更新，玩家只信任该站点。两种档案分开保存。只在玩家同意后补齐游戏引导，可按记录撤销。
+1. **建服。** 运行 `Setup.cmd`，选「局域网联机」，填写这台电脑的内网 IPv4、实际游戏端口和独立目录。先预览，确认后创建。管理密码留在本机。
+2. **准备模组。** `Starter.cmd` 校验 [8 个基础包](docs/self-host-mods.md)。可导入本地原包，或确认从 Thunderstore 补下载。用 `Start.cmd` 打开面板，停服后在「模组」里预览安装。
+3. **接入游戏。** 准备好 Nebula 多人世界，保存退出并另存整组备份。按 [六步开服](docs/self-host.md) 用 `Host.cmd` 预览接入，核对游戏路径与计划任务后再执行。
+4. **邀请朋友。** 在「客户端」导出 `world.zglan`，私发给朋友，通过另一个可信渠道核对摘要。玩家选好房间包，复制地址，点「同步并启动」，进入游戏后在 Nebula 中手动加入。
 
-想加入项目维护者的联机服，可自愿从 GitHub 仓库 **About → Website** 进入申请页。自建流程不访问该站点。请不要在 Issue 留下联系方式、私有配置或邀请。
+房间包不含房间密码。首次启动缺少模组引导时，由玩家确认安装，可按记录撤销。个人档案可选导入，原文件保留。更改地址或模组后，房主需重新导出房间包。
+
+[房主指南](docs/lan-owner.md) · [玩家指南](docs/lan-player.md) · [专服接入与 Bridge 版本](docs/self-host-game.md) · [首次设置](docs/quick-start.md)
+
+## 用自己的站点邀请玩家
+
+有自己的 HTTPS 站点时，房主可提供申请页、审核邀请，并用自己的密钥发布专用启动器。下图是启动器界面，`play.example.org` 和同步状态均为演示数据。
+
+![自有站点启动器示意，展示站点名称、模组同步结果、入服检查和开始游戏入口](docs/images/launcher.webp)
+
+- **申请与审核**　申请人可以选填和撤回 [联系方式](docs/contact.md)。房主在控制台审核，管理员绑定验证器后可启用两步验证。
+- **同步和更新**　[站点专用启动器](docs/self-host-launcher.md) 使用房主自己的分发地址和签名身份，支持模组同步和启动器自更新。它与 LAN 版分开保存档案。
+- **限制入服**　只有域名无法证明玩家身份。个人邀请控制启动器分发，要限制谁能直接连游戏，还需配置 [个人入服验证](docs/entry.md) 并实测未授权设备会被拒绝。
+
+想来维护者的联机服玩？从本仓库的 **About → Website** 自愿申请即可。自建服与该站点独立。请勿在 Issue 中公开联系方式、连接地址、邀请码或私有配置。
+
+## 日常管理
+
+| 任务 | 如何操作 |
+| --- | --- |
+| 查看服务器状态 | 在「总览」看人数、UPS、磁盘余量与趋势，在「活动记录」追踪排队任务和异常 |
+| 保护存档 | 先做 [备份与恢复演练](docs/vault.md)，再设置轮换。新服的定时备份和自动重启默认关闭 |
+| 更新模组 | [跟随作者更新](docs/mod-follow.md) 时先审核依赖和本服改动。局域网默认关闭定时联网检查 |
+| 换机器或升级 | 保留旧程序、私有配置和完整世界，在新目录验证副本。参阅 [运维](docs/operations.md) 和 [安装与回退](docs/windows.md) |
 
 ## 从源码运行
 
-Windows x64，Node.js 24.14 或更高的兼容版本。在新目录运行以下命令。
+使用 Windows x64 和 Node.js 24.14 或更高的兼容版本。在新的源码目录运行以下命令。
 
 ```powershell
-npm ci --ignore-scripts --no-audit --no-fund
+npm ci --ignore-scripts `
+  --no-audit --no-fund
 npm run check
 npm run demo
 ```
 
-浏览器打开 `http://127.0.0.1:13026/`。演示数据与正式配置分离。`Ctrl+C` 停止面板。启动真实控制台用 `Start.cmd` 选择私有配置。插件和启动器的构建依赖见 [构建和验收](docs/validation.md)。
+打开 `http://127.0.0.1:13026/`，用 `Ctrl+C` 停止面板。已有 `0.1.x` 只读工具的用户请保留旧环境，新版不会自动接管原实例。Steam、游戏及第三方模组有各自的联网要求。
 
-从早期 `0.1.x` 只读工具迁移时，把旧程序、游戏和存档原件原封保留。使用独立目录先做演练，新版不会自动接管旧实例。同一世界只运行一套管理程序。另见 [运维](docs/operations.md)、[受管安装与回退](docs/windows.md)、[安全报告](SECURITY.md) 和 [贡献说明](CONTRIBUTING.md)。
+[构建和验收](docs/validation.md) · [便携版打包](docs/portable.md) · [安全报告](SECURITY.md) · [参与贡献](CONTRIBUTING.md)
 
-逐光为社区工具，与游戏官方无隶属关系。项目源代码按 [GPL-3.0-only](LICENSE) 提供。游戏和第三方模组的权利归各自作者所有。图像及组件来源见 [地球图层](docs/earth-credits.md) 与 [启动引导](docs/doorstop-credits.md)。
+---
+
+逐光是社区工具，与游戏官方无隶属关系。项目源码使用 [GPL-3.0-only](LICENSE)。游戏和第三方模组的权利归各自作者所有。另见 [地球图层](docs/earth-credits.md) 与 [启动引导](docs/doorstop-credits.md)。

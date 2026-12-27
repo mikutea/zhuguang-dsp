@@ -65,7 +65,7 @@ try {
     $wrong = $a.Clone()
     $wrong.Sha256 = '0' * 64
     Assert-Refused { & $manager -Action Install @wrong -Apply } 'SHA-256'
-    foreach ($path in @('../outside.txt','dist/web/../escape.js','dist/web/CON.js','dist/web/INDEX.HTML','docs/link.md','private.json','dist/server/index.js','dist/server/node_modules/dummy.js','dist/web/.config.js')) {
+    foreach ($path in @('../outside.txt','dist/web/../escape.js','dist/web/CON.js','dist/web/INDEX.HTML','docs/link.md','docs/images/other.webp','docs/images/cover.svg','private.json','dist/server/index.js','dist/server/node_modules/dummy.js','dist/web/.config.js')) {
         $bad = New-TestBundle '1.0.0' $path
         Assert-Refused { & $manager -Action Install @bad -Apply } 'Unsafe|unexpected|duplicate|Links'
     }

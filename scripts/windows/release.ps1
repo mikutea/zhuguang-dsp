@@ -47,7 +47,7 @@ function Get-PanelEntryName([string]$Name) {
     foreach ($part in $Name.Split('/')) {
         Assert-PanelCondition ($part.Length -gt 0 -and $part -notmatch '^\.|[. ]$|^(?:node_modules|_private)$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)') 'Unsafe release member path.'
     }
-    Assert-PanelCondition ($Name -cmatch '^(?:(?:package(?:-lock)?|control\.config\.example|release-manifest)\.json|(?:Demo|Setup|Start|Starter|Host)\.cmd|LICENSE|README\.md|dist/(?:server|shared)/[\w./-]+\.js|dist/web/(?!.*(?:^|/)\.)[\w./-]+\.(?:css|js|html|svg|webp|avif|png|jpg|woff2?|ico|webmanifest)|docs/[\w./-]+\.md|scripts/windows/[\w.-]+\.ps1)$') 'Release contains an unexpected file type or location.'
+    Assert-PanelCondition ($Name -cmatch '^(?:(?:package(?:-lock)?|control\.config\.example|release-manifest)\.json|(?:Demo|Setup|Start|Starter|Host)\.cmd|LICENSE|README\.md|dist/(?:server|shared)/[\w./-]+\.js|dist/web/(?!.*(?:^|/)\.)[\w./-]+\.(?:css|js|html|svg|webp|avif|png|jpg|woff2?|ico|webmanifest)|docs/[\w./-]+\.md|docs/images/(?:cover|console|setup|lan|launcher|link-host|link-player|link-ai)\.webp|scripts/windows/[\w.-]+\.ps1)$') 'Release contains an unexpected file type or location.'
     return $Name
 }
 

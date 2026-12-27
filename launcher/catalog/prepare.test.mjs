@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
 import { createPrivateKey, createPublicKey } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
@@ -31,9 +31,12 @@ function inert(label, native = false) {
 }
 
 async function fixture(t, realBepInEx) {
-  const root = await mkdtemp(join(tmpdir(), 'launcher-fixture-'))
+  // Windows TEMP can be an 8.3 alias. Give the CLI a physical private
+  // directory without weakening its refusal of redirected key paths.
+  const base = await realpath(tmpdir())
+  const root = await mkdtemp(join(base, 'launcher-fixture-'))
   t.after(async () => {
-    assert.equal(dirname(root), resolve(tmpdir()))
+    assert.equal(dirname(root), base)
     assert.match(basename(root), /^launcher-fixture-[a-z0-9]{6}$/i)
     await rm(root, { recursive: true, force: true, maxRetries: 4 })
   })
@@ -116,6 +119,19 @@ test('operator key commands generate P-256 once and print only the SPKI fingerpr
   assert.equal(cliCall('fingerprint', key).stdout.trim(), pin)
   assert.notEqual(cliCall('keygen', key).status, 0)
   assert.deepEqual(await readFile(key), bytes)
+
+  const target = join(root, 'key-storage')
+  const alias = join(root, 'alias')
+  await mkdir(target)
+  await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  try {
+    const rejected = cliCall('keygen', join(alias, 'redirected.key'))
+    assert.equal(rejected.status, 1)
+    assert.match(rejected.stderr, /不使用目录链接/u)
+    assert.deepEqual(await readdir(target), [])
+  } finally {
+    await unlink(alias)
+  }
 })
 
 test('operator-selected packages, Direct, Entry and approved variants pass the actual distribution', async t => {
