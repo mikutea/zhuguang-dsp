@@ -24,6 +24,7 @@ const fields = z.object({
 })
 const dll = { file: inputPath, sha256: digest }
 const extras = z.strictObject({
+  directVersion: version.optional(),
   // The lock can contain additional author-approved or server-only packages.
   // When specified, select exact lock filenames, never infer "latest".
   packages: z.array(z.string().refine(safeName)).min(3).max(500).optional(),
@@ -93,6 +94,7 @@ export async function prepare(configPath, rulesPath) {
   binary(path, plugin, false)
   const assets = new Map()
   const catalogDoc = { direct: sha(plugin), entries: [] }
+  if (rules.directVersion) catalogDoc.directVersion = rules.directVersion
 
   async function include(addition, limit) {
     const name = basename(addition.file)

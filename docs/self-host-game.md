@@ -4,7 +4,7 @@
 
 ## 准备专服
 
-1. 在专用 Windows 交互账户下准备有权使用的游戏、Steam 和服务器模组。使用独立的游戏副本，不与日常单机共享。先按自己的整合包验证 BepInEx 5 和 Nebula 可在该副本加载。游戏根包含 `DSPGAME.exe`、`winhttp.dll`、`doorstop_config.ini`、`DSPGAME_Data\Managed` 和 `BepInEx`。Doorstop 应实际启用并指向这份 `BepInEx\core\BepInEx.Preloader.dll`。插件在 `BepInEx\plugins\nebula-NebulaMultiplayerMod` 和 `nebula-NebulaMultiplayerModApi` 两个目录中。服务器、客户端模组版本和适用端另见[模组说明](addons.md)。
+1. 在专用 Windows 交互账户下准备有权使用的游戏、Steam 和服务器模组。使用独立的游戏副本，不与日常单机共享。请保留同版游戏的完整资源，包括根目录下的 `Locale` 文件夹。只复制可执行文件和 `DSPGAME_Data` 可能导致入服后界面报错。先按自己的整合包验证 BepInEx 5 和 Nebula 可在该副本加载。游戏根包含 `DSPGAME.exe`、`winhttp.dll`、`doorstop_config.ini`、`DSPGAME_Data\Managed` 和 `BepInEx`。Doorstop 应实际启用并指向这份 `BepInEx\core\BepInEx.Preloader.dll`。插件在 `BepInEx\plugins\nebula-NebulaMultiplayerMod` 和 `nebula-NebulaMultiplayerModApi` 两个目录中。服务器、客户端模组版本和适用端另见[模组说明](addons.md)。
 2. 单独准备世界。新房主先在选定的模组组合下建立一次 Nebula 多人世界，正常保存退出，核实同一批 `_lastexit_.dsv`、`_lastexit_.server` 及存在时的 `_lastexit_.moddsv`。迁入其他名称的世界时，先在隔离副本载入目标世界并正常保存退出，再核对完整的 `_lastexit_` 组。先离线备份全组，保留原件，只把核实过的整组副本放入新专服存档目录。不要补空文件、拼接不同批次或只复制 `.dsv`。脚本不会创建世界、改名、移动或覆盖存档。
 3. 新安装使用本机固定 NTFS 盘的绝对路径，不使用链接、共享盘或环境变量。源码、专服、存档和私有目录互相独立。为游戏加载器、任务和队列文件预留空间，私有目录最多 177 字符，游戏根最多 183 字符，存档目录最多 195 字符。游戏根避免 `;`、`$` 和 `,` 等 MSBuild 特殊字符。不要将私有目录向其他用户、Web 静态站点、网盘或 Git 开放。
 4. 在源码目录准备 Node.js 24.14 或更高的兼容版本和面板依赖，安装 .NET SDK 8 或更高版本以及 .NET Framework 4.7.2 Developer Pack。使用 64 位 Windows PowerShell 5.1。所有示例路径均为虚构值，替换为自己的路径。运行前检查脚本来源和内容，关闭所有 DSP 实例并暂停旧自动任务。
@@ -23,7 +23,7 @@ node --import tsx server/cli.ts setup @options
 
 ## 便携版快速接入
 
-已使用 `Setup.cmd` 创建配置的房主无需重新初始化。便携版在 `bridge` 目录提供 Bridge 和构建清单，无需另装编译工具。整组存档已备份、Steam 已登录、BepInEx 和 Nebula 安装核对完成且游戏已退出时，双击 `Host.cmd`，选 1 预览。核对目录、任务和列出的写入，确认后输入 `INSTALL`。默认目标为 60 UPS。仅注册当前账户的按需任务，不会自动开服。
+已使用 `Setup.cmd` 创建配置的房主无需重新初始化。便携版在 `bridge` 目录提供 Bridge 和构建清单，无需另装编译工具。整组存档已备份、Steam 已登录、BepInEx 和 Nebula 安装核对完成且游戏已退出时，双击 `Host.cmd`。通常选 1 预览接入。首次接入且有同版专服副本生成的 `options.xml` 时，可选 3，按提示指定[已验证的专服设置](self-host.md)。请勿使用日常单机设置。向导检查文件和摘要，确认后才复制到全新专服目录。核对目录、任务和列出的写入，确认后输入 `INSTALL`。默认目标为 60 UPS。仅注册当前账户的按需任务，不会自动开服。
 
 预览会核对 DLL 摘要和九个本地编译引用。版本或摘要不匹配时不会安装，请改用下方源码构建步骤。请先通过可靠来源核对整个便携包摘要，配套的清单不单独证明发布者身份。撤销时先停服、备份，再选 2 看计划。确认无误后输入 `ROLLBACK`。更详细的边界见下文。
 

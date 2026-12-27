@@ -27,6 +27,9 @@ jobs:
           if (!(Select-String -LiteralPath "$env:RUNNER_TEMP\dyson.tap" -Pattern '^# skipped 0$')) { throw 'Skipped tests need review' }
       - name: Check launcher catalog, private folders and front-end controls
         run: node --import tsx --test launcher/checks/dashboard.test.ts launcher/catalog/prepare.test.mjs
+      - name: Check private advisor history with synthetic game sessions
+        shell: powershell
+        run: .\game\tests\AdvisorChecks.ps1
       - name: Verify installer on Windows PowerShell
         shell: powershell
         run: .\scripts\windows\test-local.ps1

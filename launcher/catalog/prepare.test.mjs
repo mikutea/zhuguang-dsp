@@ -77,6 +77,7 @@ async function fixture(t, realBepInEx) {
   await json('config.json', config)
   const extra = packages.at(-1)
   const rules = {
+    directVersion: '1.0.2',
     entry: { file: 'ZhuguangEntry.dll', sha256: sha(inert('entry')), version: '1.2.3' },
     entries: [{
       id: extra.id, version: extra.version, archive: extra.sha256,
@@ -151,6 +152,7 @@ test('operator-selected packages, Direct, Entry and approved variants pass the a
   assert.equal(sample.files.find(f => f.path.includes('/patchers/')).sha256, sha(inert('patch')))
   assert.deepEqual(sample.files.find(f => f.path.endsWith('/Sample.dll')).alternatives, [sha(inert('translation'))])
   assert.equal(manifests.find(p => p.id === 'Zhuguang-Entry').version, '1.2.3')
+  assert.equal(manifests.find(p => p.id === 'Zhuguang-Direct').version, '1.0.2')
   assert.equal(manifests.find(p => p.id === 'Zhuguang-Direct').files[0].sha256, sha(inert('direct')))
   for (const version of ['1.2', '1.2.03', '65535.0.0', '1.2.3;Property=no'])
     assert.throws(() => releaseFiles(inputs, version, Buffer.from('content')))
@@ -176,6 +178,8 @@ test('mismatches, duplicate identities, unknown rules and untrusted bytes fail c
   await json('lock.json', { packages: [...packages, packages[0]] })
   await assert.rejects(run)
   await json('lock.json', { packages })
+  await json('rules.json', { ...rules, directVersion: '1.0.2-unverified' })
+  await assert.rejects(run)
   await json('rules.json', { ...rules, unexpected: true })
   await assert.rejects(run)
   await json('rules.json', { entries: [{ ...rules.entries[0], archive: '2'.repeat(64) }] })

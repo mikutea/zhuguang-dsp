@@ -102,6 +102,7 @@ test('signed player feed serves the exact active packages, invalidates changed d
   assert.deepEqual(Object.keys(data).sort(), ['expiresAt', 'game', 'issuedAt', 'packages', 'schema'])
   assert.equal(data.expiresAt - data.issuedAt, 300)
   assert.equal(data.packages.length, 2)
+  assert.equal(data.packages.find((p: { id: string }) => p.id === 'Zhuguang-Direct').version, '1.0.0')
   for (const item of data.packages) {
     const b = await service.package(item.sha256)
     assert.equal(b.length, item.size)
