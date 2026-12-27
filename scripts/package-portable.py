@@ -57,6 +57,23 @@ def release(directory, filename, files):
     return sha(read(out)) + "  " + filename + "\n"
 
 
+def check_lan_exe(data, version):
+    """Inspect the bytes to be packed. Do not start the player or trust a file name."""
+    exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = (
+        "$ErrorActionPreference='Stop'; "
+        "$info = [Diagnostics.FileVersionInfo]::GetVersionInfo($env:ZHUGUANG_EXE); "
+        "$info.ProductVersion; $info.FileVersion"
+    )
+    with tempfile.TemporaryDirectory(prefix="zhuguang-pe-") as work:
+        sample = Path(work) / LAN
+        sample.write_bytes(data)
+        info = subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-Command", command],
+                              env={**os.environ, "ZHUGUANG_EXE": str(sample)}, check=True,
+                              capture_output=True, text=True, timeout=30)
+    check(info.stdout.splitlines() == [version, version + ".0"], "Unexpected LAN executable version")
+
+
 def panel(files, version, archive):
     name = "dyson-control-" + version + "-windows.zip"
     check(archive.name == name and read(archive.with_suffix(".zip.sha256")).decode("ascii").strip()
@@ -153,11 +170,17 @@ def main():
     bridge(host,args.bridge)
     from xml.etree import ElementTree as et
     client=et.fromstring(read(ROOT/"launcher/lan/Lan.csproj")).findtext("PropertyGroup/Version")
-    check(re.fullmatch(r"\d+\.\d+\.\d+",client),"Unexpected LAN version")
+    check(re.fullmatch(r"\d+\.\d+\.\d+", client or "") and client == version,
+          "Expected matching stable host and player versions")
     lan={}
-    for name in (LAN,"lan-player.md","doorstop-credits.md","LICENSE","SHA256SUMS.txt"):
+    for name in (LAN, "LICENSE", "SHA256SUMS.txt"):
         add(lan,name,read(args.lan/name))
     check(lan["SHA256SUMS.txt"].decode().strip()==sha(lan[LAN])+"  "+LAN, "LAN build mismatch")
+    check_lan_exe(lan[LAN], client)
+    for name in ("lan-player.md", "doorstop-credits.md", "images/lan.webp"):
+        data = read(args.lan / name)
+        check(data == read(ROOT / "docs" / name), "Stale player guide or illustration")
+        add(lan, name, data)
     notices=list((args.lan/"licenses").glob("*.txt"))
     check(len(notices)==3,"Missing runtime license")
     for p in notices:

@@ -114,6 +114,8 @@ def main():
             raise ValueError("Unexpected publish contents")
         for name in ("docs/lan-player.md", "docs/doorstop-credits.md", "LICENSE"):
             shutil.copyfile(ROOT / name, release / Path(name).name)
+        (release / "images").mkdir()
+        shutil.copyfile(ROOT / "docs/images/lan.webp", release / "images/lan.webp")
         notices(artifacts, release)
         digest = hashlib.sha256((release / BINARY).read_bytes()).hexdigest()
         (release / "SHA256SUMS.txt").write_text(f"{digest}  {BINARY}\n", encoding="ascii")

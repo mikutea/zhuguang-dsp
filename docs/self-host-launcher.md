@@ -2,6 +2,10 @@
 
 房主为每个 HTTPS 站点构建一份 Windows x64 程序。玩家只需解压 `launcher.zip`，核对左上角的站点，再粘贴房主签发的个人邀请。完整操作见[玩家说明](../launcher/player-guide.txt)。
 
+[![自有站点专用启动器，左上角核对站点，右下角检查模组并启动](images/launcher.webp)](images/launcher.webp)
+
+图中为演示站点。只在局域网联机时，请直接使用[局域网玩家版](lan-player.md)，可以跳过本页的站点构建和签名设置。
+
 ## 准备工作
 
 - 先按[项目说明](../README.md)初始化控制台，再准备[客户端模组仓库和 Direct 直连包](self-host-mods.md)。正式分发需要 Windows 模式、可用的 HTTPS 来源及支持 `/socket` 的 WebSocket 反向代理。演示模式不能签发邀请。专服安装见[游戏与 Bridge](self-host-game.md)。
@@ -105,8 +109,8 @@ if ($LASTEXITCODE) { throw 'Client rules did not pass.' }
 使用递增的三段版本号，每段 0 至 65534，不带前导零。使用私有目录下尚不存在的子目录。`$pin` 使用刚才核对的公钥指纹。`build` 先构建启动器 UI，单独发布 .NET 自包含 EXE，核对产品名、文件名与版本，检查归档成员，最后模拟模组和程序更新。每次构建都使用新的临时目录，避免将旧产物打入发行包。
 
 ```powershell
-$version = '1.6.0'
-$out = 'C:\DysonPrivate\Staging\launcher-1.6.0'
+$version = (Get-Content -LiteralPath .\package.json -Raw | ConvertFrom-Json).version
+$out = Join-Path 'C:\DysonPrivate\Staging' ('launcher-' + $version)
 $releaseArgs = $argsForFeed + @('--pin', $pin, '--out', $out)
 node --import tsx scripts/build-launcher.mjs build @releaseArgs --version $version
 if ($LASTEXITCODE) { throw 'Build failed. Keep the current release.' }

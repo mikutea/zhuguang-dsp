@@ -200,7 +200,7 @@ test('offline Windows single-file build, stage, verify, tamper and refuse overwr
   assert.equal(pin.status, 0, pin.stderr)
   const out = join(root, 'stage')
   const args = ['--config', configFile, '--rules', rulesFile, '--out', out, '--pin', pin.stdout.trim()]
-  const build = cliCall('build', ...args, '--version', '1.6.1', '--offline')
+  const build = cliCall('build', ...args, '--version', '1.6.2', '--offline')
   assert.equal(build.status, 0, build.stdout + build.stderr)
   const dir = join(out, 'launcher-release')
   assert.ok(!(await readdir(dir)).includes('signing.key'))
@@ -216,7 +216,7 @@ test('offline Windows single-file build, stage, verify, tamper and refuse overwr
   // Neither the server nor the Windows host contacts the network or starts the game.
   const input = await prepare(configFile, rulesFile)
   const archive = await readFile(join(dir, 'launcher.zip'))
-  await writeRelease(root, releaseFiles(input, '1.6.1', archive))
+  await writeRelease(root, releaseFiles(input, '1.6.2', archive))
   await writeFile(join(root, 'launcher-release/signing.key'), secret, { flag: 'wx', mode: 0o600 })
   const preview = previewDistribution(input, root)
   const { publicKey } = await preview.status()
@@ -236,9 +236,9 @@ test('offline Windows single-file build, stage, verify, tamper and refuse overwr
   }
   const artifacts = join(root, 'artifacts')
   dotnet(['build', resolve(import.meta.dirname, '../offline/Offline.csproj'), '--artifacts-path', artifacts,
-    '-c', 'Release', '-p:RestoreSources=' + root, '-p:NuGetAudit=false', '-p:UpdateKeySHA256=' + pin.stdout.trim()])
+    '-c', 'Release', '-p:Version=1.6.1', '-p:RestoreSources=' + root, '-p:NuGetAudit=false', '-p:UpdateKeySHA256=' + pin.stdout.trim()])
   assert.match(dotnet([join(artifacts, 'bin/Offline/release/Offline.dll'), '--feed', root]), /PASS native/)
-  assert.notEqual(cliCall('build', ...args, '--version', '1.6.1', '--offline').status, 0)
+  assert.notEqual(cliCall('build', ...args, '--version', '1.6.2', '--offline').status, 0)
   assert.notEqual(cliCall('verify', ...args.slice(0, -1), '0'.repeat(64)).status, 0)
   await writeFile(join(dir, 'catalog.json'), '{}')
   assert.notEqual(cliCall('verify', ...args).status, 0)

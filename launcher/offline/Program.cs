@@ -75,7 +75,7 @@ internal static class Tests
             Require(report.Server == "room.example.invalid" && !report.Summary.Contains(report.Server)
                 && !report.Summary.Contains("private") && !report.Summary.Contains("ZG1.")
                 && !report.Summary.Contains(Invite.Parse(server.Invitation).Token)
-                && !report.Summary.Contains(root) && report.Summary.StartsWith("逐光入服检查 · 1.6.0"),
+                && !report.Summary.Contains(root) && report.Summary.StartsWith("逐光入服检查 · " + AppUpdates.VersionText + Environment.NewLine, StringComparison.Ordinal),
                 "summary must only contain the version and outcome labels");
             Require(!JsonSerializer.Serialize(report).Contains("private"), "report leaked private text");
             await Send("launch"); // stale UI command while the modal is present
