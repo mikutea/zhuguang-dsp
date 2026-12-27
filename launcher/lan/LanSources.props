@@ -1,0 +1,26 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Zhuguang</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DebugType>none</DebugType>
+    <DoorstopFile>$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin</DoorstopFile>
+  </PropertyGroup>
+  <!-- Keep network, account and updater code outside the LAN executable. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../core/*.cs" Link="core/%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)../host/SteamGame.cs;$(MSBuildThisFileDirectory)../host/ModSetup.cs" Link="host/%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)WorldBundle.cs;$(MSBuildThisFileDirectory)LanSession.cs" />
+    <EmbeddedResource Include="$(DoorstopFile)" LogicalName="BepInEx.UnityDoorstop" Condition="'$(LauncherDist)' != '' and Exists('$(DoorstopFile)')" />
+  </ItemGroup>
+  <Target Name="RequireVerifiedComponent" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(LauncherDist)' == '' or !Exists('$(DoorstopFile)')" Text="Run scripts/build-lan-launcher.py with the reviewed BepInEx ZIP." />
+    <GetFileHash Files="$(DoorstopFile)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="DoorstopHash" />
+    </GetFileHash>
+    <Error Condition="'$(DoorstopHash)' != 'cf9dd372ca0ddbe01153502c49f8f756197bb260001792fe766f6c0242dc7fc0'" Text="UnityDoorstop component hash mismatch." />
+  </Target>
+</Project>

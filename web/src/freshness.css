@@ -1,0 +1,13 @@
+/* Keep the last trusted sample visible while inspecting long pages. */
+.surface > .top-alert {
+  position: sticky;
+  top: var(--top);
+  z-index: 5;
+  background: #061823;
+}
+
+@media (max-height: 420px) {
+  .surface > .top-alert {
+    position: static;
+  }
+}

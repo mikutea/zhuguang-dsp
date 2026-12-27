@@ -1,0 +1,113 @@
+.voyage {
+  position:absolute;inset:0;container-type:size;isolation:isolate;overflow:hidden;
+  pointer-events:none;user-select:none;background:#0a2752;
+  --sky-x:0px;--sky-y:0px;--crew-x:0px;--crew-y:0px
+}
+.voyage * {position:absolute;display:block}
+.voyage[data-still="true"] * {animation-play-state:paused!important}
+.voyage-vista {
+  width:105%;height:105%;left:-2.5%;top:-2.5%;object-fit:cover;object-position:47% 49%;
+  transform:translate3d(var(--sky-x),var(--sky-y),0)
+}
+.voyage-stars {inset:0;transform:translate3d(calc(var(--sky-x)*.55),calc(var(--sky-y)*.55),0)}
+.voyage-near,.voyage-sphere canvas,.voyage-crew img {inset:0;width:100%;height:100%}
+.voyage-far,.voyage-sphere {transform:translate(-50%,-50%)}
+.voyage-sphere {filter:brightness(1.45) saturate(1.06) drop-shadow(0 0 2cqh #ffdbb7ad);opacity:.89}
+.voyage-cloud {
+  width:max(62cqw,76cqh);left:-23%;bottom:22%;
+  animation:voyage-clouds 33s ease-in-out infinite alternate;opacity:.48
+}
+.voyage-cloud.low {left:16%;bottom:12%;width:max(85cqw,114cqh);animation-duration:23s;animation-delay:-9s;opacity:.26}
+.voyage-light {
+  width:max(67cqw,78cqh);aspect-ratio:3.4;left:38%;top:55%;
+  background:radial-gradient(closest-side,#fffceade,#ffb74854 31%,#ff984a2b 60%,transparent);
+  transform:translate(-50%,-50%);mix-blend-mode:screen;animation:voyage-sun 4s ease-in-out infinite alternate
+}
+.voyage-crew {
+  inset:0;
+  -webkit-mask-image:var(--crew-fade,none);
+  mask-image:var(--crew-fade,none)
+}
+.pilot {transform-origin:50% 86%}
+.pilot.orion {aspect-ratio:1086/1448;left:62%;top:13.3%;width:min(51cqw,68cqh)}
+.pilot.sakura {aspect-ratio:1122/1402;left:39%;top:28%;width:min(59cqw,72cqh)}
+.pilot .uniform {
+  inset:0;background-size:100% 100%;background-repeat:no-repeat;
+  clip-path:polygon(0 32%,31% 34%,48% 32%,56% 35%,57% 46%,70% 51%,69% 60%,77% 64%,80% 68%,81% 71%,82% 80%,89% 92%,93% 100%,0 100%)
+}
+.orion img {clip-path:polygon(0 0,100% 0,100% 25%,57.6% 27%,57.6% 42%,70% 51%,69% 60%,77% 64%,80% 68%,81% 71%,82% 80%,89% 92%,93% 100%,0 100%)}
+.orion .uniform {
+  -webkit-mask-image:linear-gradient(transparent 34%,black 43%);
+  mask-image:linear-gradient(transparent 34%,black 43%)
+}
+.sakura .uniform {clip-path:polygon(0 52%,30% 50%,42% 45%,55% 45%,68% 55%,100% 55%,100% 100%,0 100%)}
+.sakura :is(.uniform,img) {
+  --cape-fade:linear-gradient(black 51%,transparent 55%),linear-gradient(90deg,black 72%,transparent 98%);
+  -webkit-mask-image:var(--cape-fade);
+  mask-image:var(--cape-fade)
+}
+.pilot .mantle {left:50%;top:25%;width:180%;height:87%}
+.pilot .face-art {left:0;top:-6%;width:116%;height:66%}
+.pilot .silk {left:50%;top:-14%;width:118%;height:86%}
+.voyage-meteor {
+  height:1.5px;width:max(8cqw,72px);top:-1%;opacity:0;transform-origin:left center;
+  background:linear-gradient(90deg,white,#b1dbff91 30%,transparent);animation:voyage-trail 14s linear infinite
+}
+.voyage-embers {inset:0;mix-blend-mode:screen}
+.voyage-embers i {
+  width:clamp(2px,.28cqw,6px);aspect-ratio:1.3;border-radius:50%;background:#fff8b3;
+  box-shadow:0 0 4px 1px #ff9b49,0 0 9px 1px #ffcd6f;opacity:0;animation:voyage-wind linear infinite
+}
+.voyage-embers i:nth-child(3n) {width:.42cqw;filter:blur(1.4px)}
+@keyframes voyage-clouds {from{transform:translate3d(-6%,0,0)}to{transform:translate3d(16%,-4%,0)}}
+@keyframes voyage-sun {from{opacity:.12}to{opacity:.94}}
+@keyframes voyage-trail {
+  0% {opacity:0;transform:rotate(-31deg) translateX(0)}
+  2.5% {opacity:.96}
+  11%,100% {opacity:0;transform:rotate(-31deg) translateX(-46cqw)}
+}
+@keyframes voyage-wind {
+  0% {opacity:0;transform:translate(0,0)}
+  24% {opacity:.83}
+  50% {transform:translate(10cqw,-12cqh) rotate(-38deg);opacity:.34}
+  78% {opacity:.85}
+  100% {opacity:0;transform:translate(24cqw,-27cqh) rotate(-18deg)}
+}
+@container (min-aspect-ratio: 2/1) {
+  .pilot.orion {left:max(64%,100% - 94cqh);width:71cqh}
+  .pilot.sakura {left:max(43%,100% - 143cqh);width:79cqh}
+}
+@container (max-aspect-ratio: 7/5) {
+  .voyage-crew {--crew-fade:linear-gradient(black 82%,transparent)}
+  .pilot.orion {left:62%;top:15%}
+  .pilot.sakura {left:37%;top:30%;width:54cqw}
+}
+@container (max-aspect-ratio: 11/10) {
+  .voyage-crew {--crew-fade:linear-gradient(black 58%,transparent 84%)}
+  .pilot.orion {left:40%;width:min(74cqw,49cqh);top:14%}
+  .pilot.sakura {left:5%;width:min(96cqw,50cqh);top:27.2%}
+  .voyage-vista {object-position:46% center}
+  .voyage-cloud.high {left:-80%}
+  .voyage-cloud.low {bottom:18%;left:-26%}
+  .voyage-light {left:22%;width:115cqw}
+}
+.voyage-embers i:nth-child(4n+1) {
+  width:clamp(5px,.87cqw,16px);aspect-ratio:1.8;border-radius:100% 6% 100% 12%;
+  background:linear-gradient(150deg,#fff7eb,#ffa2b2 44%,#f46b9c);box-shadow:none;
+  animation-name:voyage-petal
+}
+@keyframes voyage-petal {
+  0% {opacity:0;transform:translate3d(-10cqw,-26cqh,0) rotate(-25deg)}
+  18% {opacity:1}
+  46% {transform:translate3d(11cqw,-35cqh,0) rotate(124deg) rotateX(240deg)}
+  72% {opacity:.94}
+  100% {opacity:0;transform:translate3d(34cqw,-18cqh,0) rotate(330deg) rotateX(420deg)}
+}
+@container (max-aspect-ratio: 2/3) {
+  .pilot.sakura {top:27.7%}
+}
+@container (max-height: 455px) and (min-aspect-ratio: 11/10) {
+  .wallpaper .pilot.sakura {top:18.5%;left:34%;width:51cqh}
+  .wallpaper .pilot.orion {top:12%;left:62%;width:55cqh}
+  .wallpaper .voyage-crew {--crew-fade:linear-gradient(black 50%,transparent 81%)}
+}

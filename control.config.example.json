@@ -1,0 +1,33 @@
+{
+  "mode": "windows",
+  "port": 13026,
+  "web": {
+    "consolePath": "/",
+    "playerPath": null,
+    "publicName": "银河工坊"
+  },
+  "adminUsername": "admin",
+  "passwordHash": "GENERATE_USING_CLI",
+  "dataDir": "C:\\DysonData\\Control",
+  "backupDir": "D:\\Universe\\Backups",
+  "packagesDir": "D:\\Universe\\Packages",
+  "lockFile": "D:\\Universe\\Config\\mod-lock.json",
+  "game": {
+    "root": "D:\\Universe\\Game",
+    "saveDirectory": "D:\\Universe\\Save",
+    "logFile": "D:\\Universe\\Logs\\game.log",
+    "bridgeDirectory": "C:\\DysonData\\Bridge",
+    "bridgeSecretFile": "C:\\DysonData\\Private\\key",
+    "startTaskName": "Dyson-Game-Start"
+  },
+  "defaults": {
+    "name": "银河工坊",
+    "address": "dyson.example.com",
+    "seed": "",
+    "backupMinutes": 0,
+    "keep": 20,
+    "lowDiskGB": 5,
+    "lowUps": 30,
+    "restart": false
+  }
+}

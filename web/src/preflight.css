@@ -1,0 +1,366 @@
+/* The same form lives in the console sheet and in the offline document. */
+.pf-offline {
+  color-scheme: dark;
+  --text: #e0f0fa;
+  --ink: #edf8ff;
+  --muted: #a5bfcd;
+  --line: #325365;
+  --inset: #04141e;
+  --accent: #4af6f5;
+  --gold: #ffcf75;
+  --green: #73fbc8;
+  margin: 0;
+  padding: clamp(12px, 4vw, 44px);
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 8% 0%, #0e516460, transparent 52%),
+    repeating-linear-gradient(0deg, #55afc907 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(90deg, #55afc907 0 1px, transparent 1px 48px), #03111d;
+  color: var(--text);
+  font:
+    16px/1.6 'Segoe UI',
+    'Microsoft YaHei UI',
+    'PingFang SC',
+    sans-serif;
+  accent-color: var(--accent);
+}
+.pf-offline,
+.pf-offline * {
+  box-sizing: border-box;
+}
+.pf-offline main {
+  max-width: 49rem;
+  margin: auto;
+  padding: clamp(16px, 4vw, 34px);
+  border: 1px solid #44758c;
+  position: relative;
+  background:
+    radial-gradient(ellipse at 97% 5%, #14628257, transparent 41%),
+    linear-gradient(150deg, #123246f0, #071c2af5 50%);
+  box-shadow: 0 12px 40px #0004;
+}
+.pf-offline header {
+  position: relative;
+  margin-bottom: 1.3rem;
+}
+.pf-offline header span {
+  color: var(--accent);
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+}
+.pf-offline h1 {
+  margin: 0.2rem 0;
+  font-size: clamp(1.55rem, 4vw, 2rem);
+}
+.pf-offline :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pf-share,
+.pf-actions,
+.pf-inputs,
+.pf-inputs label,
+.pf-reference {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.7rem 1rem;
+}
+.pf-share p {
+  flex: 1 1 15rem;
+}
+.pf-check p,
+.pf-share p,
+.pf-offline header p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.65;
+  font-size: 0.92rem;
+}
+.pf-check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.pf-reference {
+  justify-content: space-between;
+  padding: 0.75rem 0.9rem;
+  background: #268cab1c;
+  border-block: 1px solid var(--line);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.pf-reference strong {
+  margin-inline-start: 0.25rem;
+  color: var(--ink);
+}
+.pf-check details {
+  min-width: 0;
+}
+.pf-reference details[open] {
+  flex-basis: 100%;
+}
+.pf-check summary {
+  color: var(--accent);
+  cursor: pointer;
+  width: fit-content;
+  font-size: 0.94rem;
+}
+.pf-check summary + * {
+  margin-top: 0.7rem;
+}
+.pf-check ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+#pf-expected {
+  max-height: 11rem;
+  overflow: auto;
+  margin-top: 0.5rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.pf-inputs {
+  justify-content: space-between;
+}
+.pf-inputs label {
+  gap: 0.48rem 0.72rem;
+  font-size: 0.95rem;
+  min-width: 0;
+}
+.pf-check input[type='checkbox'] {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+}
+.pf-check input[type='text'],
+.pf-check textarea {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.57rem 0.8rem;
+  background-color: var(--inset);
+  border: 1px solid #527788;
+  border-radius: 3px;
+  color: var(--text);
+  font: inherit;
+}
+.pf-check input[type='text'] {
+  width: 13rem;
+}
+.pf-check textarea {
+  width: 100%;
+  resize: vertical;
+  display: block;
+  margin: 0.65rem 0;
+  font:
+    0.94rem/1.5 Consolas,
+    monospace;
+}
+.pf-check ::placeholder {
+  color: #88a6b9;
+}
+.pf-actions {
+  gap: 0.55rem;
+}
+.pf-check button {
+  cursor: pointer;
+  font: inherit;
+  padding: 0.58rem 0.9rem;
+  color: var(--ink);
+  border: 1px solid #60869a;
+  border-radius: 3px;
+  background: #123343;
+  line-height: 1.4;
+}
+.pf-check .pf-primary {
+  background: var(--accent);
+  color: #041922;
+  border-color: var(--accent);
+  font-weight: 650;
+}
+.pf-check button:hover {
+  border-color: var(--accent);
+  filter: brightness(1.14);
+}
+.pf-check [hidden] {
+  display: none !important;
+}
+#pf-clear {
+  background: transparent;
+  color: var(--muted);
+}
+#pf-status {
+  background: #061a287d;
+  padding: 0.8rem 1rem;
+  border-inline-start: 3px solid currentColor;
+  color: var(--muted);
+  line-height: 1.6;
+}
+#pf-status.pf-warn,
+#pf-results b {
+  color: var(--gold);
+}
+#pf-status.pf-good,
+#pf-results .pf-good b {
+  color: var(--green);
+}
+#pf-results li {
+  display: grid;
+  grid-template-columns: 4.4rem minmax(0, 1fr) minmax(0, 1.15fr);
+  align-items: baseline;
+  gap: 0.36rem 0.75rem;
+  padding: 0.58rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.93rem;
+  line-height: 1.6;
+}
+#pf-results small,
+.pf-check .pf-note {
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+@media (max-width: 600px) {
+  .pf-offline {
+    font-size: 14px;
+  }
+  .pf-check button {
+    padding: 0.68rem 0.75rem;
+  }
+  #pf-results li {
+    grid-template-columns: 4.1rem minmax(0, 1fr);
+  }
+  #pf-results small {
+    grid-column: 2;
+  }
+  .pf-check input[type='text'],
+  .pf-check textarea {
+    font-size: 16px;
+  }
+}
+
+/* Self-contained animation for the offline document. */
+.pf-offline header p {
+  max-width: calc(100% - 155px);
+}
+.pf-star {
+  position: absolute;
+  top: -1.1rem;
+  right: 0;
+  width: 126px;
+  aspect-ratio: 1;
+  pointer-events: none;
+  display: grid;
+  place-items: center;
+  transform: rotate(-24deg);
+  background: radial-gradient(
+    circle,
+    #fffceb 0 9%,
+    #ffcf6d 13%,
+    #fa983396 19%,
+    #ef73112b 34%,
+    transparent 53%
+  );
+}
+.pf-star > i {
+  position: absolute;
+  border: 1px solid #8de6f996;
+  border-radius: 50%;
+  width: 110%;
+  height: 34%;
+  box-shadow: 0 0 6px #5ad9ff1a;
+}
+.pf-star > i:nth-child(1) {
+  transform: rotate(64deg);
+  width: 93%;
+  height: 42%;
+  border: 1px dashed #8edcf485;
+}
+.pf-star > i:nth-child(2) {
+  width: 68%;
+  height: 68%;
+  background: radial-gradient(circle at 35% 47%, transparent 37%, #112a43 72%, #3e738d 86%);
+  box-shadow:
+    inset 0 0 9px #89d5e697,
+    0 0 20px #2eb3d745;
+}
+.pf-star > i:nth-child(2)::after {
+  position: absolute;
+  content: '';
+  inset: 0;
+  border-radius: inherit;
+  background:
+    repeating-conic-gradient(
+      from 5deg,
+      #274e68 0deg 8deg,
+      #6593a3 8.5deg 10deg,
+      #011927 11deg 13deg,
+      #59e2ee 14deg 14.5deg,
+      transparent 15deg 20deg
+    ),
+    radial-gradient(circle, transparent 53%, #99faff 54%, transparent 55%);
+  mask-image: radial-gradient(
+    circle,
+    transparent 35%,
+    #000 36% 45%,
+    transparent 46% 49%,
+    #000 50% 58%,
+    transparent 59% 61%,
+    #000 62% 71%
+  );
+}
+.pf-star > i:last-child {
+  border-top-color: transparent;
+  border-bottom: 2px solid #9ff4ff;
+  transform: rotate(3deg);
+}
+.pf-star > i:last-child::after {
+  position: absolute;
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff6cc;
+  box-shadow: 0 0 7px 2px #ffb332;
+  left: 88%;
+  bottom: 11%;
+}
+@keyframes pf-shell {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pf-star > i:nth-child(2)::after {
+    animation: pf-shell 26s linear infinite;
+  }
+  .pf-star > i:first-child {
+    animation: pf-shell 41s -8s linear infinite reverse;
+  }
+}
+@media (max-width: 620px) {
+  .pf-star {
+    width: 78px;
+    top: -0.35rem;
+    right: 0.3rem;
+  }
+  .pf-offline header p {
+    max-width: none;
+    margin-top: 0.58rem;
+  }
+  .pf-offline h1 {
+    max-width: calc(100% - 90px);
+  }
+}
+@media (max-width: 345px) {
+  .pf-star {
+    width: 53px;
+    top: 0.1rem;
+  }
+  .pf-offline h1 {
+    max-width: calc(100% - 65px);
+  }
+}

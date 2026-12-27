@@ -1,0 +1,173 @@
+/* The LAN banner already has a sphere. Hide the duplicate target to suspend its animation. */
+.theatre:has(.lan-export) .module-heading .orbit-target,
+.theatre:has(.lan-export) .hero-sky .flight-layer {
+  display: none;
+}
+.lan-export {
+  container-type: inline-size;
+  margin-top: 1.15rem;
+}
+.lan-orbit {
+  --wash: linear-gradient(90deg, #020d1a 0%, #031224da 21%, #04142699 36%, transparent 63%);
+  --art: url('./orbit-lan.webp') right center / auto 100% no-repeat;
+  background: var(--wash), var(--art), #020d1a;
+  border: 1px solid var(--edge);
+  padding: clamp(1.6rem, 3.6cqw, 3.5rem);
+  box-shadow: inset 0 1px 0 #b1e6ff20;
+  overflow-wrap: anywhere;
+}
+.lan-heading span,
+.lan-room,
+.lan-facts,
+.lan-facts > span,
+.lan-receipt strong,
+.lan-manifest span,
+.lan-manual h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.52rem;
+}
+.lan-heading span {
+  line-height: 1.3;
+  font-weight: 650;
+  font-size: 0.8rem;
+  letter-spacing: 0.09em;
+  color: var(--gold);
+}
+.lan-heading svg {
+  width: 1.08rem;
+  height: 1.08rem;
+  fill: currentColor;
+}
+.lan-heading h3 {
+  font-size: clamp(1.8rem, 3.6cqw, 2.85rem);
+  letter-spacing: 0.035em;
+  margin: 0.48rem 0 1.1rem;
+}
+.lan-room,
+.lan-facts {
+  flex-wrap: wrap;
+  max-width: 49%;
+  gap: 0.32rem 1rem;
+}
+.lan-room strong {
+  min-width: 0;
+  font-size: 1.06rem;
+}
+.lan-room span,
+.lan-facts {
+  color: #ccdef0;
+  font-size: 0.92rem;
+}
+.lan-facts {
+  margin: 0.28rem 0 1.22rem;
+  font-variant-numeric: tabular-nums;
+}
+.lan-facts > span {
+  min-width: 0;
+}
+.lan-facts svg,
+.lan-manifest svg,
+.lan-receipt strong svg,
+.lan-manual svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.lan-facts > span > .copy-wrap {
+  margin-left: -0.16rem;
+}
+.lan-note {
+  margin-top: 0.9rem;
+}
+.lan-receipt {
+  border: 1px solid var(--edge);
+  border-top: 0;
+  background: #0c2037;
+  padding: 1rem 1.22rem;
+}
+.lan-receipt p,
+.lan-manual p {
+  margin-block: 0.4rem 0.68rem;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.lan-receipt > div {
+  display: flex;
+  align-items: center;
+  gap: 0.66rem;
+  background: #061426;
+  padding: 0.42rem 0.65rem;
+  border: 1px solid var(--line);
+}
+.lan-receipt code {
+  overflow-wrap: anywhere;
+  font: 0.9rem/1.6 Consolas, monospace;
+  color: #f3f9ff;
+  user-select: all;
+}
+.lan-manifest,
+.lan-mods,
+.lan-manual {
+  background: #0c2037;
+  border: 1px solid var(--line);
+  padding: 0.75rem 1rem;
+  overflow-wrap: anywhere;
+}
+.lan-manifest {
+  border-left: 3px solid var(--accent);
+}
+.lan-manifest span {
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.28rem;
+}
+.lan-mods {
+  list-style: none;
+  font-size: 0.93rem;
+}
+.lan-mods li {
+  padding-block: 0.34rem;
+}
+.lan-mods li + li {
+  border-top: 1px solid var(--line);
+}
+.lan-manual {
+  margin-top: 0.88rem;
+}
+@container (max-width: 55rem) {
+  .lan-orbit {
+    --wash: linear-gradient(90deg, #020d1a 0%, #031224dc 26%, #04142690 45%, transparent 76%);
+    --art: url('./orbit-lan.webp') right bottom / 112% auto no-repeat;
+  }
+}
+@container (max-width: 41rem) {
+  .lan-orbit {
+    padding: 1.15rem;
+    --wash: linear-gradient(0deg, #061426 0%, #061426 1%, transparent 27%);
+    background: #061426;
+  }
+  .lan-heading {
+    margin: -1.15rem -1.15rem 0.85rem;
+    padding: 1rem 0 1rem 1.15rem;
+    min-height: 33cqw;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: var(--wash), url('./orbit-lan.webp') center top / 100% auto no-repeat;
+  }
+  .lan-heading span {
+    font-size: clamp(0.6rem, 2.55cqw, 0.81rem);
+    gap: 0.23rem;
+    letter-spacing: 0.025em;
+  }
+  .lan-heading h3 {
+    font-size: clamp(1.1rem, 5.4cqw, 1.8rem);
+    margin: 0.36rem 0 0;
+  }
+  .lan-room,
+  .lan-facts {
+    max-width: none;
+  }
+  .lan-orbit > .button {
+    width: 100%;
+  }
+}

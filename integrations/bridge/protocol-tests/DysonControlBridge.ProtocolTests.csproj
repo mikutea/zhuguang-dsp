@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Match the installed SDK's offline reference pack. -->
+    <TargetFramework>net$(NETCoreAppMaximumVersion)</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <AssemblyName>DysonControlBridge.ProtocolTests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;MetricsRuntimeStubs.cs" />
+    <Compile Include="..\BridgeProtocol.cs" Link="BridgeProtocol.cs" />
+    <Compile Include="..\BridgeFileStore.cs" Link="BridgeFileStore.cs" />
+    <Compile Include="..\DirectoryIdentity.cs" Link="DirectoryIdentity.cs" />
+    <Compile Include="..\SaveVerification.cs" Link="SaveVerification.cs" />
+    <Compile Include="..\PlayerSessionState.cs" Link="PlayerSessionState.cs" />
+    <Compile Include="..\MetricsPublisher.cs" Link="MetricsPublisher.cs" />
+  </ItemGroup>
+</Project>

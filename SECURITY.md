@@ -1,14 +1,8 @@
-# Security policy
+# 安全问题
 
-Please do not open a public issue containing credentials, Steam state, real
-server endpoints, player information, saves, logs, configuration exports, or
-unredacted screenshots.
+请使用本仓库的私密安全报告渠道。提供受影响版本、可用虚构数据复现的最短步骤和影响。请勿在公开 Issue、PR、聊天或截图里放入实际公网或内网地址、配置、Steam 状态、签名密钥、邀请码、玩家资料、存档、日志或真实游戏文件。仅在获授权的隔离副本上验证。
 
-For security vulnerabilities, use a private GitHub security advisory for this
-repository. Include the affected version, reproduction steps, impact, and any
-suggested mitigation. Do not test a report against infrastructure you do not
-own or have permission to assess.
-
-The current `0.1.x` foundation intentionally leaves every game/server mutation
-disabled. See [docs/SECURITY.md](docs/SECURITY.md) for trust boundaries and
-security invariants.
+- 网页面板只监听回环。局域网联机不开放管理端口。需要公开玩家页时，由房主配置受信任的 HTTPS 来源、反向代理和管理端访问限制。
+- [联系方式](docs/contact.md) 只作审核联络，按需查看，可主动撤回。数据库、密钥和备份仍需限制权限。游戏内认证与面板登录、玩家包分发分别授权。
+- 不要执行未经独立核验的客户端、模组或脚本。SHA-256 只能验证内容一致，不能证明来源。下载、修改、恢复或接入前先预览并保留可回退的副本。
+- 如果凭据或玩家数据泄露，请立即停止相关公开分发并通知有权限的房主。先保留本地证据，再撤销相应邀请或轮换受影响的凭据。更新签名身份前须准备玩家重新安装和身份迁移方案。

@@ -1,0 +1,80 @@
+.launcher-access {
+  padding: 0.15rem 0 1.1rem;
+  margin-bottom: 1.1rem;
+  border-bottom: 1px solid var(--line);
+}
+.launcher-access h3 {
+  flex-wrap: wrap;
+}
+.launcher-access h3 > svg {
+  color: var(--accent);
+}
+.launcher-access p {
+  font-size: 0.95rem;
+}
+.launcher-actions:empty {
+  display: none;
+}
+.launcher-hash {
+  min-width: 0;
+}
+.launcher-hash[open] {
+  flex-basis: 100%;
+}
+.launcher-field {
+  display: grid;
+  gap: 0.65rem;
+}
+.launcher-field input {
+  width: 100%;
+}
+.launcher-code {
+  padding: 0.9rem;
+  font-size: 0.98rem;
+  color: #d2ffff;
+  user-select: all;
+  border: 1px solid var(--line);
+  background: var(--inset);
+}
+.launcher-invites {
+  list-style: none;
+  padding: 0;
+}
+.launcher-invites li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-block: 0.85rem;
+}
+.launcher-invites li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+.launcher-invites strong {
+  display: block;
+  margin-bottom: 0.28rem;
+}
+@media (max-width: 560px) {
+  .launcher-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .launcher-actions .button {
+    padding-inline: 0.38rem;
+    min-height: 44px;
+  }
+  .launcher-actions .button:first-child {
+    grid-column: 1 / -1;
+  }
+  .launcher-code {
+    font-size: 0.88rem;
+  }
+}
+
+@media (max-width: 540px) {
+  .launcher-invites .invite-actions { flex-direction: column; gap: .4rem; }
+  .launcher-invites li { gap: .5rem; }
+  .launcher-invites strong { overflow-wrap:anywhere; }
+}

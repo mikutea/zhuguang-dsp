@@ -1,0 +1,458 @@
+using System.Collections.Concurrent;
+
+namespace Zhuguang;
+
+internal sealed record Command(string Action, string? Invite = null, bool AutoLaunch = false, bool ImportProfile = false, bool AutoUpdate = true);
+internal sealed record Item(string Id, string Version, bool Changed);
+internal sealed record View
+{
+    public string Type => "state";
+    public string Site => new Uri(Invite.TrustedOrigin).Authority;
+    public string Phase { get; init; } = "setup";
+    public bool Bound { get; init; }
+    public bool DeviceBound { get; init; }
+    public bool NeedsInvite { get; init; }
+    public string? Retry { get; init; }
+    public bool Inspecting { get; init; }
+    public JoinReport? Preflight { get; init; }
+    public GameStatus? Installation { get; init; }
+    public string Profile { get; init; } = "";
+    public bool AutoLaunch { get; init; } = true;
+    public bool HasProfile { get; init; }
+    public bool CanRollback { get; init; }
+    public int Seconds { get; init; }
+    public string Message { get; init; } = "";
+    public int Completed { get; init; }
+    public int Total { get; init; }
+    public int Changed { get; init; }
+    public string Game { get; init; } = "";
+    public Item[] Mods { get; init; } = [];
+    public bool AutoUpdate { get; init; } = true;
+    public string Version => AppUpdates.VersionText;
+}
+
+internal sealed class Coordinator(string root, string? profile, HttpClient http, IGame game, Action<View> publish)
+{
+    // Keep UI callbacks on their dispatcher. With no dispatcher, report inline
+    // so a queued thread-pool progress event cannot replace a completed state.
+    private sealed class UiProgress<T>(Action<T> report) : IProgress<T>
+    {
+        private readonly SynchronizationContext? ui = SynchronizationContext.Current;
+        public void Report(T value)
+        {
+            if (ui == null) report(value);
+            else ui.Post(_ => report(value), null);
+        }
+    }
+
+    private readonly SyncEngine engine = new(Path.Join(root, "runtime"), game.Running);
+    private readonly SettingsStore store = new(root);
+    private Preferences? prefs;
+    private CancellationTokenSource? operation;
+    private bool initialized, paused, rollbackConfirmed;
+    private string? source = profile;
+    internal AppUpdates? Updates { get; set; }
+    internal View State { get; private set; } = new();
+    internal bool Busy => operation != null;
+    internal string? ActiveFolder() => engine.Current()?.ProfilePath;
+    internal void Cancel() => operation?.Cancel();
+    private void Show(View next)
+    {
+        State = next;
+        publish(next);
+    }
+    private void Remember(Preferences? next)
+    {
+        store.Save(next);
+        prefs = next;
+    }
+    private void Setup(string? chosen, string message = "")
+    {
+        source = chosen;
+        Show(new View
+        {
+            Installation = game.Inspect(),
+            Profile = source == null ? "" : new DirectoryInfo(source).Name,
+            Message = message,
+            Phase = message.Length == 0 ? "setup" : "error",
+            HasProfile = engine.Current() != null
+        });
+    }
+    private async Task Initialize()
+    {
+        if (initialized) { Show(State); return; }
+        initialized = true;
+        try { prefs = store.Read(); if (prefs != null) _ = Invite.Parse(prefs.Invitation); }
+        catch { prefs = null; Setup(source, "本机绑定信息无法读取，请重新粘贴邀请。独立档案会保留。"); return; }
+        var running = game.Running();
+        var active = engine.Current();
+        if (prefs == null) { Setup(source); return; }
+        // Hold also exists in 1.5 settings, where a failed rollback could set it.
+        // Only a committed generation can confirm that a rollback took place.
+        rollbackConfirmed = prefs.Hold && active?.RolledBack == true;
+        var auto = prefs.AutoLaunch && !prefs.Hold && !running && Updates?.SuppressStart != true;
+        var first = new View
+        {
+            Phase = running ? "running" : auto ? "countdown" : rollbackConfirmed ? "rolledBack" : "ready",
+            Bound = true,
+            HasProfile = active != null,
+            Installation = game.Inspect(),
+            CanRollback = active?.CanRollback ?? false,
+            AutoLaunch = prefs.AutoLaunch,
+            AutoUpdate = prefs.AutoUpdate,
+            Seconds = auto ? 5 : 0,
+            Message = running ? "请正常退出游戏后再同步。" : auto ? "启动前将核对服务器要求的模组。" :
+            rollbackConfirmed ? "已暂停自动启动，下次同步会重新应用房主版本。" :
+            prefs.Hold ? "已暂停自动启动，请核对当前档案后再同步。" : "启动前会自动检查模组。"
+        };
+        if (Updates?.StartupNotice.Length > 0 && !running)
+            first = first with { Message = Updates.StartupNotice };
+        if (Updates is { Trial: false } && prefs.AutoUpdate && !running)
+            await CheckUpdate(first, false);
+        else Show(first);
+    }
+
+    private async Task CheckUpdate(View resume, bool manual)
+    {
+        var updates = Updates;
+        if (prefs == null || updates == null || game.Running()) { Show(resume); return; }
+        using var active = new CancellationTokenSource();
+        operation = active;
+        paused = false;
+        var idle = resume with { Phase = rollbackConfirmed ? "rolledBack" : "ready", Seconds = 0, Completed = 0, Total = 0 };
+        try
+        {
+            Show(idle with { Phase = "updating", Message = "正在检查启动器版本…" });
+            var client = new Feed(Invite.Parse(prefs.Invitation), http);
+            var progress = new UiProgress<int>(pct =>
+            {
+                if (operation == active && updates.Pending == null)
+                    Show(State with { Completed = pct, Total = 100,
+                        Message = pct == 100 ? "正在校验安装包…" : "正在下载启动器，完成后将自动重新打开。" });
+            });
+            var result = await updates.Check(client, manual, progress, active.Token);
+            if (updates.Pending != null)
+                Show(State with { Message = result, Completed = 100, Total = 100 });
+            else if (active.IsCancellationRequested) Show(idle with { Message = "已跳过本次更新。" });
+            else if (game.Running()) Show(idle with { Phase = "running", Message = "请退出游戏后再更新启动器。" });
+            else Show(manual ? idle with { Message = result } : resume);
+        }
+        catch (OperationCanceledException) when (active.IsCancellationRequested)
+        {
+            Show(idle with { Message = "已跳过本次更新，继续使用当前版本。" });
+        }
+        catch (Exception e)
+        {
+            var detail = e switch
+            {
+                LauncherError => e.Message,
+                OperationCanceledException => "检查或下载超时。",
+                HttpRequestException => "无法连接更新服务。",
+                _ => "未能验证或保存新版。"
+            };
+            Show(idle with { Message = detail + " 本次继续使用当前启动器。",
+                NeedsInvite = idle.NeedsInvite || e is InvitationRejected,
+                DeviceBound = idle.DeviceBound && e is not (InvitationRejected or FeedUnavailable) });
+        }
+        finally { operation = null; }
+    }
+
+    private async Task CheckEntry()
+    {
+        using var active = new CancellationTokenSource();
+        operation = active;
+        paused = false;
+        // An inspection must never end by resuming a launch behind the report.
+        var resume = State.Phase == "countdown"
+            ? State with { Phase = "ready", Seconds = 0, Message = "入服检查已取消本次自动启动。" }
+            : State;
+        try
+        {
+            resume = resume with { Preflight = null, Inspecting = false, Installation = game.Inspect() };
+            Show(resume with { Inspecting = true, DeviceBound = false });
+            var report = await Task.Run(() => Preflight.Run(root, prefs, http, engine, resume.Installation, active.Token), active.Token);
+            active.Token.ThrowIfCancellationRequested();
+            Show(resume with
+            {
+                Preflight = report,
+                DeviceBound = resume.DeviceBound && report.DeviceMatches,
+                NeedsInvite = resume.NeedsInvite || report.Rejected,
+                Message = report.Rejected ? new InvitationRejected().Message : resume.Message
+            });
+        }
+        catch (OperationCanceledException) when (active.IsCancellationRequested) { Show(resume); }
+        finally { operation = null; }
+    }
+
+    internal async Task Tick()
+    {
+        if (!initialized || Busy) return;
+        if (State.Phase == "countdown" && !paused)
+        {
+            if (State.Seconds <= 1) await Handle(new Command("launch"));
+            else Show(State with { Seconds = State.Seconds - 1 });
+        }
+        else if (State.Phase == "running" && !game.Running())
+            Show(State with { Phase = "ready", Installation = game.Inspect(), Message = "游戏已退出，可以重新同步。" });
+    }
+
+    internal async Task Handle(Command action, string? chosen = null)
+    {
+        try
+        {
+            if (action.Action == "ready") { await Initialize(); return; }
+            if (!initialized) return;
+            if (action.Action == "closePreflight")
+            {
+                if (State.Inspecting) Cancel();
+                else Show(State with { Preflight = null });
+                return;
+            }
+            if (State.Inspecting || (State.Preflight != null && action.Action != "preflight")) { Show(State); return; }
+            if (!Busy && State.Phase == "consent" && prefs != null)
+            {
+                if (action.Action == "cancel")
+                {
+                    Remember(prefs with { AutoLaunch = false });
+                    Show(State with { Phase = "ready", AutoLaunch = false, Seconds = 0,
+                        Message = "已保留同步结果，未安装引导。下次点「开始游戏」可继续。" });
+                }
+                else if (action.Action == "installLaunch" && State.Installation is { Kind: "missing" } approved)
+                {
+                    if (game.Running()) throw new LauncherError("请先退出游戏。");
+                    // Recheck access and profile integrity in case this dialog was left open.
+                    await Synchronize(prefs, true, null, approved);
+                }
+                else Show(State);
+                return;
+            }
+            if (action.Action == "installLaunch") { Show(State); return; }
+            if (action.Action == "cancel")
+            {
+                if (Busy) { Cancel(); return; }
+                Show(State with { Phase = "ready", Message = "已取消本次自动启动。", Seconds = 0 });
+                return;
+            }
+            if (action.Action == "pause" || action.Action == "resume")
+            {
+                paused = action.Action == "pause";
+                return;
+            }
+            if (Busy) { Show(State); return; }
+            if (action.Action == "preflight")
+            {
+                await CheckEntry();
+                return;
+            }
+            if (action.Action == "rescan")
+            {
+                if (prefs == null) Setup(source);
+                else Show(State with { Installation = game.Inspect() });
+                return;
+            }
+            if (action.Action == "browse" && prefs == null && !State.HasProfile)
+            {
+                Setup(chosen ?? source); return;
+            }
+            if (action.Action == "updatePreference" && prefs != null)
+            {
+                Remember(prefs with { AutoUpdate = action.AutoUpdate });
+                Show(State with { AutoUpdate = action.AutoUpdate });
+                return;
+            }
+            if (action.Action == "checkUpdate" && prefs != null && !game.Running())
+            {
+                await CheckUpdate(State, true);
+                return;
+            }
+            if (action.Action == "settings" && prefs != null)
+            {
+                Remember(prefs with { AutoLaunch = action.AutoLaunch });
+                var stop = State.Phase == "countdown" && !action.AutoLaunch;
+                Show(State with
+                {
+                    AutoLaunch = action.AutoLaunch,
+                    Phase = stop ? "ready" : State.Phase,
+                    Seconds = stop ? 0 : State.Seconds,
+                    Message = stop ? "已关闭自动启动。" : State.Message
+                });
+                return;
+            }
+            if (game.Running()) throw new LauncherError("请先正常退出《戴森球计划》，再同步或启动。");
+            if (action.Action == "removeBootstrap" && game is IManagedGame manager
+                && State.Installation is { Managed: true } owned && State.Phase is "ready" or "countdown" or "error" or "rolledBack" or "setup")
+            {
+                if (prefs != null) Remember(prefs with { AutoLaunch = false });
+                manager.Remove(owned);
+                if (prefs == null) { Setup(source); return; }
+                Show(State with { Phase = "ready", AutoLaunch = false, Seconds = 0, Installation = game.Inspect(),
+                    Message = "已撤销逐光安装的引导并暂停自动启动。模组档案与存档已保留。" });
+                return;
+            }
+            if (action.Action == "forget" && prefs != null)
+            {
+                Device.Detach(root);
+                Remember(null); Setup(null); return;
+            }
+            if (action.Action == "rollback" && prefs != null && State.CanRollback)
+            {
+                using var rollback = new CancellationTokenSource();
+                operation = rollback;
+                try
+                {
+                    Show(State with { Phase = "rollingBack", Message = "正在核对上一个版本…", Completed = 0, Total = 0 });
+                    // Pause across a crash, but restore the original preference on a rejected rollback.
+                    // The engine commits the success marker atomically with the active generation.
+                    var original = prefs;
+                    if (!original.Hold) Remember(original with { Hold = true });
+                    SyncResult result;
+                    try { result = await Task.Run(engine.Rollback); }
+                    catch
+                    {
+                        if (!original.Hold) Remember(original);
+                        throw;
+                    }
+                    rollbackConfirmed = result.RolledBack;
+                    Show(State with
+                    {
+                        Phase = "rolledBack",
+                        Message = "已保留个人配置。再次同步会重新应用房主版本。",
+                        CanRollback = result.CanRollback,
+                        Changed = result.Changed,
+                        Mods = [],
+                        Seconds = 0
+                    });
+                }
+                finally { operation = null; }
+                return;
+            }
+            if (action.Action == "setup" && prefs == null)
+            {
+                if (action.ImportProfile && source == null && !State.HasProfile) throw new LauncherError("请先选择要带入的档案。");
+                await Synchronize(new Preferences(action.Invite?.Trim() ?? "", action.AutoLaunch), action.AutoLaunch,
+                    action.ImportProfile ? source : null);
+            }
+            else if (action.Action is "launch" or "sync" && prefs != null)
+                await Synchronize(prefs, action.Action == "launch", null);
+            else Show(State);
+        }
+        catch (Exception error)
+        {
+            var message = error switch
+            {
+                LauncherError => error.Message,
+                InvalidOperationException when error.Message.Length <= 200 && error.Message.Any(c => c > 127) && !error.Message.Contains(@":\") => error.Message,
+                OperationCanceledException => "连接超时，请检查网络后重试。",
+                HttpRequestException => "无法通过 HTTPS 连接房主的分发服务，请检查网络后重试。",
+                _ => "操作未完成。请检查磁盘空间、档案权限和 Steam 状态后再试。"
+            };
+            var retry = action.Action switch
+            {
+                "sync" => "sync",
+                "launch" or "installLaunch" => "launch",
+                "setup" when prefs != null => action.AutoLaunch ? "launch" : "sync",
+                _ => null
+            };
+            Show(State with { Phase = "error", Bound = prefs != null, Installation = game.Inspect(),
+                Inspecting = false, Preflight = null, Retry = retry,
+                NeedsInvite = State.NeedsInvite || error is InvitationRejected,
+                DeviceBound = State.DeviceBound && error is not (InvitationRejected or FeedUnavailable),
+                AutoLaunch = prefs?.AutoLaunch ?? State.AutoLaunch, Message = message, Seconds = 0 });
+        }
+    }
+
+    private async Task Synchronize(Preferences next, bool start, string? import, GameStatus? approved = null)
+    {
+        var invitation = Invite.Parse(next.Invitation);
+        var client = new Feed(invitation, http);
+        var freshProfile = import == null && engine.Current() == null;
+        using var active = new CancellationTokenSource();
+        operation = active;
+        try
+        {
+            Show(State with
+            {
+                Phase = "checking",
+                Bound = true,
+                DeviceBound = false,
+                Retry = null,
+                AutoLaunch = next.AutoLaunch,
+                AutoUpdate = next.AutoUpdate,
+                Message = "正在验证房主签名和版本清单…",
+                Seconds = 0,
+                Completed = 0,
+                Total = 0,
+                Changed = 0,
+                Mods = []
+            });
+            var manifest = await client.Fetch(active.Token);
+            Device? device = null;
+            if (manifest.Packages.Any(p => p.Id == "Zhuguang-Entry"))
+            {
+                Show(State with { DeviceBound = false, Message = "正在验证本机入服资格…" });
+                device = await client.BindDevice(active.Token);
+            }
+            var changes = new ConcurrentDictionary<string, bool>();
+            Item[] Rows() => manifest.Packages.Where(p => p.Id is not ("Zhuguang-Direct" or "Zhuguang-Entry")).Select(p => new Item(p.Id, p.Version, changes.ContainsKey(p.Id))).ToArray();
+            Show(State with { Phase = "syncing", Game = manifest.Game, Mods = Rows(), Message = "核对独立档案…" });
+            var progress = new UiProgress<SyncProgress>(step =>
+            {
+                if (operation == active && State.Phase == "syncing")
+                    Show(State with { Message = step.Message, Completed = step.Completed, Total = step.Total, Mods = Rows() });
+            });
+            var result = await engine.SyncAsync(manifest.Packages, import, async (p, stop) =>
+            {
+                changes[p.Id] = true;
+                return await client.Download(p, stop).ConfigureAwait(false);
+            }, progress, active.Token);
+            var seeded = freshProfile && !active.IsCancellationRequested && !game.Running()
+                && JoinDefaults.Seed(result.ProfilePath, invitation.Origin);
+            if (device != null) device.Activate(root);
+            if (prefs != next || next.Hold) Remember(next with { Hold = false });
+            rollbackConfirmed = false;
+            var launch = start && !active.IsCancellationRequested;
+            var installation = game.Inspect();
+            Show(State with
+            {
+                Phase = launch ? "launching" : "ready",
+                DeviceBound = device != null,
+                NeedsInvite = false,
+                Installation = installation,
+                HasProfile = true,
+                CanRollback = result.CanRollback,
+                Changed = result.Changed,
+                Mods = Rows(),
+                Message = launch ? "正在通过 Steam 启动独立档案…" :
+                    seeded ? "已准备联机模组并预填房间地址，可以启动游戏。" :
+                    result.Changed == 0 ? "当前联机模组已是房主要求的版本。" : "同步完成，已更新 " + result.Changed + " 个文件。"
+            });
+            if (launch)
+            {
+                if (installation.Kind == "missing" && game is IManagedGame manager)
+                {
+                    if (approved == null)
+                    {
+                        Show(State with { Phase = "consent", Message = "联机模组已同步，正在等待你确认安装。" });
+                        return;
+                    }
+                    active.Token.ThrowIfCancellationRequested();
+                    manager.Install(approved);
+                    installation = game.Inspect();
+                    Show(State with { Installation = installation, Message = "引导已就绪，正在通过 Steam 启动…" });
+                }
+                if (installation.Kind != "ready") throw new LauncherError(installation.Summary);
+                active.Token.ThrowIfCancellationRequested();
+                await game.Start(result.ProfilePath);
+                Show(State with { Phase = "running", Message = device != null
+                    ? "在「多人游戏 → 加入游戏」确认 " + invitation.Origin.DnsSafeHost + "，密码留空。"
+                    : "请在「多人游戏 → 加入游戏」中按房主指引加入。" });
+            }
+        }
+        catch (OperationCanceledException) when (active.IsCancellationRequested)
+        {
+            if (prefs == null) Setup(source);
+            else Show(State with { Phase = "ready", Message = "已取消同步。", Seconds = 0 });
+        }
+        finally { operation = null; }
+    }
+}

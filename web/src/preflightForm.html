@@ -1,0 +1,43 @@
+<div class="pf-reference">
+  <span>房主游戏版本 <strong id="pf-target"></strong></span>
+  <details>
+    <summary id="pf-count"></summary>
+    <ul id="pf-expected"></ul>
+  </details>
+</div>
+<div class="pf-inputs">
+  <label>
+    本机游戏版本
+    <input id="pf-game" type="text" autocomplete="off" spellcheck="false" placeholder="按游戏主菜单填写" />
+  </label>
+  <label><input id="pf-direct" type="checkbox" checked /> 使用逐光直连</label>
+</div>
+<p>在 r2modman 的 Settings → Locations 打开档案，选择含 mods.yml 的目录。也可直接检查 .r2z 档案包。</p>
+<div class="pf-actions">
+  <button type="button" id="pf-pick-folder" class="pf-primary">选择档案目录</button>
+  <input type="file" id="pf-folder" aria-label="本机档案目录" webkitdirectory multiple hidden />
+  <button type="button" id="pf-pick-file">选清单或 .r2z</button>
+  <input type="file" id="pf-file" aria-label="本机清单文件" accept=".yml,.yaml,.r2z,.r2x,.json,.txt" hidden />
+  <button type="button" id="pf-clear">清空</button>
+</div>
+<details id="pf-paste">
+  <summary>粘贴清单</summary>
+  <p>支持 mods.yml、export.r2x、JSON，或每行一个已启用包，例如 xiaoye97-BepInEx-5.4.17。上限 1 MiB。</p>
+  <textarea
+    id="pf-text"
+    aria-label="清单内容"
+    rows="4"
+    spellcheck="false"
+    autocomplete="off"
+    placeholder="在这里粘贴清单文本"
+  ></textarea>
+  <button type="button" class="pf-primary" id="pf-run">开始体检</button>
+</details>
+<div id="pf-status" role="status" aria-live="polite">
+  等待选择档案或清单。单独提供清单时无法核实直连插件。
+</div>
+<ul id="pf-results" hidden></ul>
+<p class="pf-note">
+  仅在本机读取清单和检查直连插件位置，不上传或执行文件。只用原生 Nebula
+  时可取消勾选逐光直连。体检无法确认模组加载、网络或设备绑定。请用逐光启动器同步并实际入服验证。
+</p>

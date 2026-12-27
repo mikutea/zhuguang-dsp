@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>Zhuguang</RootNamespace>
+    <AssemblyName>Zhuguang</AssemblyName>
+    <Version>1.6.1</Version>
+    <Product>逐光启动器</Product>
+    <Description>逐光联机模组同步与启动</Description>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>orbit.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <DebugType>none</DebugType>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <TrustedOrigin Condition="'$(TrustedOrigin)' == ''">https://example.invalid</TrustedOrigin>
+    <LauncherDist Condition="'$(LauncherDist)' == ''">../../dist</LauncherDist>
+    <WebView2UseWinRT>false</WebView2UseWinRT>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="Origin" Value="$(TrustedOrigin)" />
+    <AssemblyMetadata Include="UpdateKeySHA256" Value="$(UpdateKeySHA256)" />
+    <ProjectReference Include="../core/Core.csproj"/>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3967.48"/>
+    <EmbeddedResource Include="$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin" LogicalName="BepInEx.UnityDoorstop" Condition="Exists('$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin')" />
+    <EmbeddedResource Include="$(LauncherDist)/launcher/index.html;$(LauncherDist)/launcher/**/*.css;$(LauncherDist)/launcher/**/*.js;$(LauncherDist)/launcher/**/*.webp;$(LauncherDist)/launcher/**/*.png;$(LauncherDist)/launcher/**/*.svg">
+      <LogicalName>ui/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+  <Target Name="UseWinFormsOnly" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'"/>
+    </ItemGroup>
+  </Target>
+  <Target Name="CheckSite" BeforeTargets="PrepareForBuild">
+    <Error Condition="'$(TrustedOrigin)' != 'https://example.invalid' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(UpdateKeySHA256)', '^[a-f0-9]{64}$'))" Text="Provide the SHA-256 fingerprint of the expected update signing public key."/>
+    <Error Condition="'$(TrustedOrigin)' != 'https://example.invalid' and !Exists('$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin')" Text="Run scripts/prepare-launcher.py with the reviewed BepInEx ZIP." />
+    <Error Condition="!Exists('$(LauncherDist)/launcher/index.html')" Text="Build launcher/ui with Vite before publishing."/>
+  </Target>
+</Project>

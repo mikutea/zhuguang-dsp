@@ -1,0 +1,69 @@
+/* Daybreak uses the portal's camera and independent light, weather and traffic
+   layers. Keep the terminator above the launcher controls at Windows DPI sizes. */
+.wallpaper {
+  position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:-1;
+  background:#06132b
+}
+.wallpaper:empty {
+  background:url('../../web/src/orbit-crew.webp') right bottom / auto 68% no-repeat,
+    url('./scene-shell.webp') 58% 13% / auto 42% no-repeat,
+    url('../../web/src/orbit-world.webp') 13% 50% / auto 42% no-repeat,
+    url('../../web/src/orbit-sky.webp') center / cover no-repeat
+}
+.wallpaper .voyage {background:linear-gradient(#020712,#07142a 76%,#0e2840)}
+.wallpaper .assembly-plane {inset:0;transform:translate3d(var(--sky-x),var(--sky-y),0)}
+.wallpaper .crew-plane {
+  aspect-ratio:1672/941;height:min(111%,66.8cqw);bottom:-1%;right:-1.9%;
+  transform:translate3d(calc(var(--crew-x) * .32),calc(var(--crew-y) * .48),0)
+}
+.wallpaper .crew-plane .voyage-vista {
+  inset:0;width:100%;height:100%;transform:none
+}
+.wallpaper .voyage-sphere {opacity:1;filter:brightness(1.16) saturate(1.17) drop-shadow(0 0 1.5cqh #70bdff33)}
+/* Raw first WebGL frame at 1120 × 730, DPR 3, WebP quality .96. Wait for
+   scene setup so the browser only decodes it if even Canvas 2D is unavailable. */
+.wallpaper .voyage[data-still] .voyage-sphere:empty {
+  left:60.3%;top:28.7%;width:min(34.2cqw,44.88cqh);aspect-ratio:416/409;
+  background:url('./scene-shell.webp') center/100% 100% no-repeat
+}
+.wallpaper .voyage-stars::before {
+  content:"";position:absolute;inset:0;
+  background:radial-gradient(ellipse 26% 43% at 60.3% 28%,#ffc56533,#0454ae36 55%,transparent)
+}
+.wallpaper .outer-giant {width:min(7.8cqw,12cqh);left:30.5%;top:8.5%}
+.wallpaper .orbital-field {width:min(32cqw,46cqh);left:25%;top:51%}
+@container (min-aspect-ratio: 11/10) {
+  .wallpaper .voyage-stars {left:-4.5%;right:4.5%}
+}
+@container (min-aspect-ratio: 2/1) {
+  .wallpaper .voyage-stars {left:-2%;right:2%}
+  .wallpaper .orbital-field {left:32%;top:48%}
+  .wallpaper .outer-giant {left:36%}
+  .wallpaper .crew-plane {right:-1%;mask-image:linear-gradient(90deg,transparent,#000 16%)}
+}
+@container (max-aspect-ratio: 11/10) {
+  .wallpaper .voyage[data-still] .voyage-sphere:empty {left:58.2%;top:21%;width:min(71.28cqw,26.53cqh)}
+  .wallpaper .outer-giant {width:min(12cqw,9cqh);left:11%;top:16%}
+  .wallpaper .orbital-field {width:min(39cqw,22cqh);left:22%;top:38%}
+  .wallpaper .crew-plane {height:min(65%,87cqw);bottom:32%;right:-5%;mask-image:linear-gradient(#000 78%,transparent)}
+  .wallpaper .voyage-stars::before {background:radial-gradient(ellipse 56% 27% at 58.2% 21%,#ffc56540,#126ac036 52%,transparent)}
+}
+@container (min-aspect-ratio: 11/10) and (max-height:529px) {
+  .wallpaper .voyage[data-still] .voyage-sphere:empty {width:min(34.2cqw,40cqh)}
+}
+@container (min-aspect-ratio: 11/10) and (max-aspect-ratio: 6/5),
+           (min-aspect-ratio: 11/10) and (max-width: 656px) {
+  .wallpaper .orbital-field {width:min(32cqw,34cqh);left:23%;top:44%}
+  .wallpaper .crew-plane {bottom:14%;mask-image:linear-gradient(#000 75%,transparent)}
+}
+@container (min-aspect-ratio: 11/10) and (max-height:455px) {
+  .wallpaper .outer-giant {left:7%;top:29%;width:9cqh}
+  .wallpaper .orbital-field {width:min(30cqw,40cqh);left:26%;top:39%}
+  .wallpaper .crew-plane {bottom:8%;height:min(102%,63cqw);right:-1.5%;mask-image:linear-gradient(#000 76%,transparent)}
+  .wallpaper .voyage-stars {left:-3%;right:3%}
+}
+@container (min-aspect-ratio: 11/10) and (max-height:340px) {
+  .wallpaper .outer-giant {left:5%;top:31%}
+  .wallpaper .orbital-field {top:31.5%}
+  .wallpaper .crew-plane {bottom:17%;height:min(91%,57cqw)}
+}
