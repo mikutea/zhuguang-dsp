@@ -1,154 +1,62 @@
-# Dyson Control
+# 逐光 · Zhuguang DSP
 
-Dyson Control is a safety-first, open-source control plane for self-hosted
-**Dyson Sphere Program + Nebula** multiplayer servers.
+为《戴森球计划》Nebula 联机服准备的 Windows 网页控制台、局域网启动器和可自建分发的在线启动器。你可以只在自己电脑上管理世界，也可以让同一局域网的朋友一起玩。每个世界使用房主自己的目录和身份，没有统一账号、中央大厅或默认连接服务器。
 
-It is intentionally not a generic game panel. Its job is to understand the
-parts that generic panels do not: the licensed DSP client, Nebula/BepInEx
-compatibility, paired `.dsv` + `.server` saves, locked mod sets, staged updates,
-client/server parity, and rollback-oriented operations.
+[下载 Windows 便携版与玩家端](https://github.com/mikutea/zhuguang-dsp/releases)　·　[六步开服](docs/self-host.md)　·　[交给 AI 部署](docs/ai-deploy.md)　·　[玩家怎么加入](docs/lan-player.md)
 
-> Project status: `0.1.0` foundation. The current release provides an
-> authenticated dashboard, a demo provider, a validated Windows read-only
-> inventory provider, tracked refresh and lifecycle-preview jobs, and a
-> deliberately disabled mutation surface.
+| 你想做什么 | 下载什么 | 从哪里开始 |
+| --- | --- | --- |
+| 先看看面板 | `Zhuguang-Host-…-win-x64.zip` | 完整解压后双击 `Demo.cmd`。演示独立运行 |
+| 本机管理或在家联机 | 同上 | 双击 `Setup.cmd`。局域网选择本机内网 IPv4，无需域名 |
+| 作为玩家加入局域网 | `Zhuguang-LAN-…-win-x64.zip` | 从房主取得 `world.zglan`，分开核对摘要，打开 `Zhuguang-LAN.exe` |
+| 对外招募玩家、提供自动更新 | 服主便携版和对应版本源代码 | 配置自己的 [HTTPS 入口与启动器](docs/self-host-launcher.md) |
 
-![Dyson Control dashboard](design/dashboard-implementation-dsp-inspired-v2.png)
+首次下载请核对同一 Release 中的 `SHA256SUMS.txt` 和发布来源。Windows 启动器没有商业代码签名，遇到安全提示时先核对来源。不要关闭系统防护。游戏、Steam 账号、模组包、存档、签名密钥和房间密码均需自行准备或由各自房主提供。便携版不要求预装 Node.js。
 
-## Management scope
+## 交给 AI 部署
 
-The information architecture is designed for the entire DSP + Nebula lifecycle:
+把下面这段话发给能在你电脑上操作的 AI。只想在同一个内网玩，保留「局域网」即可。
 
-- **Game management:** process state, preflight, save requests, graceful stop,
-  maintenance, restart, and rollback.
-- **Version updates:** DSP, Nebula, and BepInEx compatibility, staged activation,
-  health checks, and rollback.
-- **Mod updates:** Thunderstore dependencies, conflicts, hashes, version locks,
-  and client/server parity.
-- **Player management:** online sessions, connection quality, identity, notices,
-  kick/ban workflows, and audit history.
-- **Save management:** atomic `.dsv` + `.server` inventory, backup, retention,
-  validation, download, and guarded restore.
-- **Server management:** Windows service/task health, resources, storage,
-  networking, runtime prerequisites, and diagnostics.
-- **Console:** structured logs, filters, search, download, and allowlisted audited
-  commands.
-- **Configuration:** game/Nebula/mod settings, validation, diff, staged apply,
-  export/import, and rollback.
-- **Client packages:** generate a client profile from the same version/mod lock
-  used by the server.
-- **Tasks and audit:** durable jobs, actors, results, timings, and rollback
-  references.
+> 请在本机帮我部署逐光，使用无域名局域网模式。先读本目录的 AGENTS.md 和 docs/ai-deploy.md，运行只读检查。若发现旧服或存档，先保护原件并告诉我检查结果。请自动完成已授权的准备与验证，在写入游戏、注册任务、停服或开放网络前列出具体影响。我会在本机输入密码。不要读取或转发密钥，不要连开发者的服务器。完成后告诉我如何启动、邀请局域网朋友、更新和撤销，并列出还没实际验证的项目。
 
-The navigation exposes all of these workspaces now. Mutation controls remain
-locked until the associated provider adapter passes its safety gates.
-
-## Why a separate control plane?
-
-The evaluated GSManager plugin surface is a static iframe backed by an
-administrator-only generic API. It has no stable extension point for
-game-specific backend routes, durable jobs, fine-grained roles, or atomic
-Nebula save/update workflows. See [docs/GSM-EVALUATION.md](docs/GSM-EVALUATION.md).
-
-GSManager may remain installed as an emergency terminal while Dyson Control is
-developed, but it is not a runtime dependency.
-
-## Safe local preview
-
-Requirements: Node.js 24 or newer.
+只读入口在解压目录或已构建的源码根目录运行，使用 **Windows PowerShell 5.1 x64**。
 
 ```powershell
-npm install
-npm run install:all
-$env:DYSON_DEV_ADMIN_PASSWORD = 'choose-a-local-test-password'
-npm run dev
+.\scripts\windows\ai-deploy.ps1
 ```
 
-Open `http://127.0.0.1:5173`. The development server proxies API calls to
-`http://127.0.0.1:13010`.
+脚本默认只检查，不安装、不启服、不访问开发者服务。已有配置时只返回检查名和状态。需要本机管理或自有 HTTPS 时，把提示词里的「无域名局域网」改成相应模式。详见 [AI 部署手册](docs/ai-deploy.md) 和 [首次设置](docs/quick-start.md)。
 
-The demo provider never touches a real game process or save.
+## 只在局域网联机
 
-## Windows read-only inventory
+1. 用 `Setup.cmd` 创建独立配置。选择「局域网联机」，保留管理端回环监听。`Starter.cmd` 校验已带入的基础模组，或在你确认后从 Thunderstore 补下载缺项。
+2. 通过 `Start.cmd` 打开面板，停服时先核对再安装模组。准备同一次保存的完整 Nebula 多人世界。退出游戏，备份世界后用 `Host.cmd` 预览并接入。
+3. 在「客户端」导出房间包并私发给朋友，另用可信渠道核对摘要。玩家无需注册，可导入原个人档案。操作引导见 [房主指南](docs/lan-owner.md) 与 [玩家指南](docs/lan-player.md)。
 
-The allowlisted Windows collector validates the managed `DSPGAME.exe` against
-the configured project root and returns bounded summaries rather than raw host
-data. The current inventory includes:
+便携版预编译 Bridge 只支持与构建清单匹配的游戏和模组。遇到版本不匹配请按 [专服接入](docs/self-host-game.md) 用自己的游戏引用构建。无需把游戏文件上传。工具可以离线运行，Steam、游戏本身与第三方模组可能另有联网要求。
 
-- sampled DSP CPU cores, private/working-set memory, thread count, priority,
-  start time, uptime, and the configured UPS argument;
-- guest logical processors, processor groups, CPU load, and memory capacity;
-- DSP, Nebula, and BepInEx versions plus safe compatibility warning codes from
-  the current BepInEx startup log;
-- the active Nebula `.dsv` + `.server` pair, sizes, last-save time, and the
-  presence of a paired backup and manifest;
-- scheduled-task summaries, configured-root availability, global SMB mapping
-  health, and local TCP listener health.
+## 服主能管理什么
 
-The API does not return executable paths, project paths, log lines, task names,
-player identities, public endpoints, or credentials. Provider JSON is checked
-against a strict runtime schema before it is cached or sent to the browser.
-Lifecycle capabilities stay false even if an older host task happens to exist.
+- **主机与世界**。查看在线玩家、游戏心跳、UPS、磁盘趋势与近期活动。管理动作排队执行，失败时提供任务记录。
+- **存档**。保护同一次保存的 `.dsv`、`.server` 与已有的 `.moddsv`，可做备份、[轮换与恢复演练](docs/vault.md)。新服默认关闭定时备份和自动重启。完成恢复验证后再按需开启。
+- **模组**。从 [8 个基础包](docs/self-host-mods.md) 开始，逐项核对版本、依赖和适用端。[跟随作者更新](docs/mod-follow.md) 提供审核与本服修订提示。初始局域网配置不会定时联网。
+- **申请与邀请**。自有站点可选择开启简洁玩家页。房主手工审核，申请人可选填或撤回 [联系方式](docs/contact.md)。控制台支持绑定后启用两步验证。启动器邀请控制分发，游戏连接需要另配 [个人入服验证](docs/entry.md) 才能按设备限制。
+- **玩家端**。通用 LAN 版只从房主分享的本地房间包同步。自有站点版由房主生成签名身份，可自动同步和更新，玩家只信任该站点。两种档案分开保存。只在玩家同意后补齐游戏引导，可按记录撤销。
 
-## Lifecycle dry-run preflight
+想加入项目维护者的联机服，可自愿从 GitHub 仓库 **About → Website** 进入申请页。自建流程不访问该站点。请不要在 Issue 留下联系方式、私有配置或邀请。
 
-The game-management workspace can now preview `save`, `graceful-stop`, and
-`restart` safety chains. Each preview creates a durable job, validates fixed
-evidence checks, reports stable blocker codes, and leaves execution locked.
-The Windows preflight verifies exact process/PID identity, paired saves,
-schema-v1 backup manifests and SHA-256 hashes, scheduled-task prerequisites,
-the adapter allowlist, and receipt availability.
+## 从源码运行
 
-![Dyson Control lifecycle preflight](design/game-lifecycle-preflight-desktop.png)
-
-See [docs/LIFECYCLE.md](docs/LIFECYCLE.md) for the complete contract and the
-requirements that must be met before any mutation route can exist.
-
-## Production configuration
-
-Generate a password hash locally:
+Windows x64，Node.js 24.14 或更高的兼容版本。在新目录运行以下命令。
 
 ```powershell
-npm run hash-password -- 'a-long-unique-panel-password'
+npm ci --ignore-scripts --no-audit --no-fund
+npm run check
+npm run demo
 ```
 
-Then configure at minimum:
+浏览器打开 `http://127.0.0.1:13026/`。演示数据与正式配置分离。`Ctrl+C` 停止面板。启动真实控制台用 `Start.cmd` 选择私有配置。插件和启动器的构建依赖见 [构建和验收](docs/validation.md)。
 
-```text
-NODE_ENV=production
-DYSON_HOST=127.0.0.1
-DYSON_PUBLIC_ORIGIN=https://game.example.com
-DYSON_ADMIN_PASSWORD_HASH=scrypt$...
-DYSON_SESSION_SECRET=<at least 32 random characters>
-DYSON_PROVIDER=windows
-DYSON_PROJECT_ROOT=C:\GameServers\DSP
-```
+从早期 `0.1.x` 只读工具迁移时，把旧程序、游戏和存档原件原封保留。使用独立目录先做演练，新版不会自动接管旧实例。同一世界只运行一套管理程序。另见 [运维](docs/operations.md)、[受管安装与回退](docs/windows.md)、[安全报告](SECURITY.md) 和 [贡献说明](CONTRIBUTING.md)。
 
-The application deliberately binds to loopback by default. Put an authenticated
-TLS reverse proxy in front of it; do not expose the Node listener directly.
-
-## Repository layout
-
-```text
-apps/api       Fastify control-plane API, authentication, jobs, audit storage
-apps/web       React/Vite operator interface
-scripts/windows  Allowlisted Windows read-only collector
-docs           Architecture, security model, and migration decisions
-design         Accepted UI concept used as an implementation specification
-```
-
-## Roadmap
-
-1. Read-only inventory and connectivity checks.
-2. Read-only lifecycle preflight, then a verified save and graceful-stop adapter.
-3. Atomic paired-save backup and guarded restore.
-4. Thunderstore dependency resolver, lock preview, staged update and rollback.
-5. Client profile/modpack export from the same server lock.
-6. Reusable Windows Server Core installer and upgrade channel.
-
-No game binaries, Steam credentials, Mod archives, real saves, player data, or
-production configuration belong in this repository.
-
-## License
-
-GPL-3.0-only. See `LICENSE`.
+逐光为社区工具，与游戏官方无隶属关系。项目源代码按 [GPL-3.0-only](LICENSE) 提供。游戏和第三方模组的权利归各自作者所有。图像及组件来源见 [地球图层](docs/earth-credits.md) 与 [启动引导](docs/doorstop-credits.md)。

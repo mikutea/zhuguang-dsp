@@ -1,0 +1,46 @@
+* {box-sizing:border-box}
+body {margin:0;font:16px/1.6 "Segoe UI","Microsoft YaHei",system-ui,sans-serif;color:#f6faff}
+button,input,textarea,select {font:inherit}
+button {border:0;background:none;color:inherit;padding:0;cursor:pointer;display:inline-flex;gap:9px;justify-content:center;align-items:center}
+button:disabled {cursor:wait;opacity:.62}
+h1,h2,h3,p {margin:0}
+svg {flex:none}
+button svg {width:20px;height:20px}
+:is(button,summary):focus-visible {outline:2px solid #ffce7f;outline-offset:5px}
+.portal {
+  --gold:#ffda92;
+  display:grid;align-items:center;min-height:100vh;min-height:100svh;
+  background:linear-gradient(90deg,#020c1ef7,#03132bd9 38%,#06193233 90%),
+    url(/sunrise.webp) 65% center / cover no-repeat,#04122b;
+  padding:clamp(32px,8vh,92px) clamp(22px,9vw,180px);
+}
+.join {width:min(100%,520px);min-width:0}
+.join-kicker,.join-actions,.join-download,.join-download summary {
+  display:flex;align-items:center;flex-wrap:wrap;gap:14px;
+}
+.join-kicker {font-weight:600;color:var(--gold);letter-spacing:.13em}
+.join-kicker span {height:1px;width:36px;background:#efc679ad}
+.join h1 {margin:22px 0 16px;letter-spacing:.03em;font-size:clamp(36px,5.4vw,68px);line-height:1.18;overflow-wrap:anywhere;text-wrap:balance}
+.join p {color:#d9e7fb;text-wrap:pretty;line-height:1.9}
+.join-actions {margin-block:32px;gap:12px}
+.join-actions button {min-height:52px;font-weight:650;min-width:min(100%,165px);padding:12px 22px;letter-spacing:.04em;background:#081f38cc;border:1px solid #93b4da8c;border-radius:7px}
+.join-actions .start {color:#181f36;background:linear-gradient(110deg,#ffe7b0,#ffc570);border-color:#ffe7ae}
+.join-actions button:hover {filter:brightness(1.14);border-color:#fff}
+.join-download {border-top:1px solid #98b8e04d;padding-top:24px;font-size:14px;color:#bed1ec;row-gap:8px}
+.join-download button {color:#fff;font-weight:600;font-size:16px;min-height:44px}
+.join-download button:hover,.join-download summary:hover {color:var(--gold)}
+.join-download details,.join-download p {width:100%}
+.join-download summary {gap:7px;cursor:pointer;width:max-content;min-height:36px}
+.join-download summary::after {content:'+'}
+.join-download details[open] summary::after {content:'−'}
+.join-download summary svg {width:18px}
+.join-download code {display:block;overflow-wrap:anywhere;user-select:all;color:#f5fbff}
+.round-tool {width:40px;height:40px;border-radius:50%;border:1px solid #a0c8f175}
+.round-tool:hover:enabled {color:var(--gold);border-color:currentColor}
+@media(max-width:700px){
+  .portal {background:linear-gradient(#02163035,#03122bd9 36%,#020a19 94%),url(/sunrise-portrait.webp) center top/cover no-repeat,#04122b;
+    align-items:end;padding:clamp(130px,27svh,300px) 6vw max(26px,env(safe-area-inset-bottom))}
+  .join-actions button {padding:12px 6px;flex:1;min-width:116px;gap:5px}
+  .join-kicker {font-size:14px}
+  .join-actions {margin-block:24px}
+}

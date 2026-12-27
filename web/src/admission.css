@@ -1,0 +1,161 @@
+body:has(.admission[open]) {overflow: hidden}
+.portal .admission {
+  position: fixed;
+  margin: auto;
+  width: min(488px, 94vw);
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  color: #f5f9ff;
+  border: 1px solid #95bcf173;
+  border-radius: 7px;
+  background: radial-gradient(ellipse 78% 65% at 94% 0%, #13385c, transparent),
+              linear-gradient(135deg, #0d2445, #07152e 72%);
+  box-shadow: 0 24px 100px #010714b3;
+  font-size: 16px;
+}
+.admission::backdrop {background: #010b1fcc; backdrop-filter: blur(7px)}
+.admission-body, .admission form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.admission-body {padding: clamp(18px, 5vw, 32px); border-top: 2px solid var(--gold)}
+.admission-heading, .admission-hint, .admission-tools, .admission-secret > div, .admission-verify > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.admission-heading {
+  padding-bottom: 16px;
+  border-bottom: 1px solid #a1caff40;
+}
+.portal .admission h2 {
+  display: flex;
+  align-items: center;
+  gap: .5em;
+  color: var(--gold);
+  font: 700 clamp(20px, 5.8vw, 26px)/1.4 'STSong', 'Songti SC', 'SimSun', serif;
+  letter-spacing: .055em;
+}
+.admission .round-tool {flex: none}
+.portal .admission p {
+  color: #c8d9ee;
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.portal .admission time {white-space: nowrap; color: #fff}
+.portal .admission .admission-warning {color: #ffe3a9}
+.portal .admission p[role=alert] {color: #ffbdb2}
+.admission label {
+  display: grid;
+  gap: 7px;
+  font-weight: 600;
+  letter-spacing: .04em;
+}
+.admission :is(input,textarea,select), .admission-secret code {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 13px;
+  color: #fff;
+  background: #041026c7;
+  font: 400 16px/1.5 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  border: 1px solid #6d92bc9e;
+  border-radius: 4px;
+}
+.admission textarea {resize: vertical; min-height: 78px}
+.admission :is(input,textarea)::placeholder {color: #94abc6; font-size: 15px}
+.admission :is(input,textarea,select):focus {outline: 2px solid var(--gold); outline-offset: 2px}
+.admission-hint {color: #b4c8e1; font-size: 13px; align-items: baseline; margin-top: -8px}
+.admission-hint span:last-child {white-space: nowrap; font-variant-numeric: tabular-nums}
+.admission-contact {display: grid; gap: 9px; margin-block: -6px}
+.admission .admission-opt-in {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.admission .admission-opt-in input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--gold);
+}
+.admission-account {display: grid; grid-template-columns: 6.2em minmax(0, 1fr); gap: 8px}
+.admission-account select {color-scheme: dark; padding-inline: 9px}
+.portal .admission .admission-contact p {font-size: 14px; line-height: 1.65; color: #b4c8e1}
+.admission-tools {flex-wrap: wrap; row-gap: 0}
+.portal .admission-primary {
+  position: relative;
+  min-height: 49px;
+  padding: 10px 12px;
+  font-weight: 650;
+  letter-spacing: .05em;
+  background: linear-gradient(116deg, #ffedb6, #ffc367 88%);
+  border: 1px solid #ffedb6;
+  color: #161c28;
+  border-radius: 4px;
+}
+.admission-primary::before {content: ''; position: absolute; inset: 3px; border: 1px solid #855c2e63}
+.portal .admission-primary:hover:enabled {box-shadow: 0 3px 20px #ffbe5e36; background: #ffdf9e}
+.portal .admission-link, .admission-secret button:not(.admission-primary),
+.admission-verify button, .admission-tools button {
+  min-height: 44px;
+  color: var(--gold);
+  font-size: 15px;
+}
+.portal .admission-link {justify-self: center; margin: -6px 0 -10px}
+.admission-backup {border-top: 1px solid #a1caff40; padding-top: 10px}
+.admission-backup summary {cursor: pointer; padding: 8px 0; color: #c8d9ee; font-size: 15px}
+.admission-backup summary:hover {color: var(--gold)}
+.portal .admission-backup p {font-size: 14px; margin-top: 8px}
+.admission-backup .admission-clear {color: #c8d9ee; font-size: 14px; min-height: 40px}
+.admission-backup .admission-clear:hover {color: var(--gold)}
+.portal .admission :is(.admission-link,.admission-tools button,.admission-secret button:not(.admission-primary),.admission-verify button):hover:enabled {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.admission-secret code {
+  color: #fff1cf;
+  font-family: Consolas, monospace;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.admission code {user-select: all; -webkit-user-select: all}
+.admission-secret + p {margin-top: -8px}
+.admission-secret .admission-primary {margin-bottom: 10px; padding-inline: 18px}
+.admission-verify {border-top: 1px solid #a1caff40; padding-top: 10px; color: #b6e4fe; font-size: 15px}
+.admission-verify > div {flex-wrap: wrap; gap: 0 6px}
+.admission-verify code {margin-left: .4em; font: 600 18px Consolas, monospace; letter-spacing: .07em}
+.portal .admission-verify p {margin-top: 3px; font-size: 14px}
+.admission-saved {display: grid; gap: 10px}
+.admission-saved[data-confirm=true] {
+  grid-template-columns: 1fr 1.2fr;
+  padding-top: 14px;
+  border-top: 1px solid #a1caff40;
+}
+.portal .admission-saved p[role=alert] {grid-column: 1 / -1; color: var(--gold)}
+.portal .admission-finish {min-height: 46px; border: 1px solid #a1caff75; border-radius: 4px}
+.portal .admission-finish:hover {border-color: var(--gold); color: var(--gold)}
+@media (max-width: 480px), (max-height: 650px) {
+  .admission-body, .admission form {gap: 13px}
+  .admission-heading {padding-bottom: 12px}
+  .portal .admission p {font-size: 14px}
+  .admission-secret code {font-size: 15px}
+}
+@media (max-width: 360px) {
+  .admission-secret button, .admission-tools button, .admission-verify button, .admission-saved {font-size: 14px}
+  .admission-verify code {font-size: 16px; letter-spacing: .04em}
+  .admission-secret > div {flex-wrap: wrap; gap: 0 5px}
+}

@@ -1,0 +1,122 @@
+.retention {
+  margin: 1rem 0;
+  color: var(--muted);
+  border-block: 1px solid var(--line);
+  background: linear-gradient(105deg, #12355a7a, #0e2b4644);
+  font-size: 0.94rem;
+}
+.retention summary,
+.retention summary span,
+.retention-stats,
+.retention-next {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+}
+.retention summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.86em 1.05em;
+  flex-wrap: wrap;
+  gap: 0.6em 1.9em;
+}
+.retention summary::-webkit-details-marker {
+  display: none;
+}
+.retention summary:hover,
+.retention-stats button:hover,
+.retention-stats button:focus-visible {
+  background: #183f644f;
+}
+.retention summary svg {
+  height: 1.2em;
+  width: 1.2em;
+  color: var(--accent);
+}
+.retention .retention-total {
+  font-weight: 600;
+  color: var(--ink);
+}
+.retention-total span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.retention .retention-count {
+  gap: 0.5em 1.4em;
+  flex-wrap: wrap;
+}
+.retention-count strong {
+  color: var(--ink);
+}
+.retention-count span:first-child strong {
+  color: var(--gold);
+}
+.retention-open {
+  margin-left: auto;
+  color: var(--accent);
+}
+.retention[open] .retention-open svg {
+  transform: rotate(180deg);
+}
+.retention-body {
+  padding: 0 1.05em 1em;
+}
+.retention-body p {
+  margin: 0.4em 0 0;
+  line-height: 1.7;
+}
+.retention-stats {
+  flex-wrap: wrap;
+  gap: 0.55em;
+  margin-bottom: 0.85em;
+}
+.retention-stats button {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.3em 0.85em;
+  padding: 0.7em 0.95em;
+  flex: 1 1 11em;
+  border: 1px solid var(--line);
+  background: #03112470;
+  color: var(--muted);
+  text-align: left;
+}
+.retention-stats button strong {
+  color: var(--ink);
+}
+.retention-stats button span:last-child {
+  grid-column: 1/-1;
+  font-size: 1.08em;
+  color: var(--accent);
+}
+.retention-next {
+  margin-top: 0.45em;
+  flex-wrap: wrap;
+  max-height: 10rem;
+  overflow: auto;
+}
+.retention-next button {
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 0.4em 0.15em;
+}
+@media (max-width: 780px) {
+  .retention summary {
+    gap: 0.72em 0.35em;
+    padding: 0.8em;
+  }
+  .retention-open {
+    font-size: 0.94em;
+  }
+  .retention .retention-count {
+    order: 3;
+    flex-basis: 100%;
+    gap: 0.45em 1.12em;
+  }
+  .retention summary span {
+    column-gap: 0.42em;
+  }
+  .retention-body {
+    padding-inline: 0.8em;
+  }
+}

@@ -1,0 +1,92 @@
+.backup-checks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.7rem 1.2rem;
+  margin-bottom: 1rem;
+}
+.backup-checks .segments {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-width: 100%;
+  align-self: center;
+}
+.backup-checks .segments button {
+  padding-inline: 0.8rem;
+  min-height: 2.6rem;
+  gap: 0.44rem;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.backup-checks button[aria-pressed='false'] span {
+  color: var(--muted);
+}
+.backup-checks p {
+  flex: 1 1 22rem;
+}
+@media (max-width: 460px) {
+  .backup-checks .segments button {
+    flex-direction: column;
+    gap: 0.08rem;
+    padding-inline: 0.2rem;
+  }
+  .backup-checks .segments span {
+    font-size: 1rem;
+    font-weight: 600;
+    max-width: 100%;
+  }
+}
+
+.restore-check {
+  background: linear-gradient(110deg, #12465a55, #0d293440);
+  border: 1px solid #52879980;
+  padding: 0.85rem 1rem;
+  margin: 0.2rem 0 0.7rem;
+}
+.restore-check .restore-check-top,
+.restore-check h3,
+.rehearsal-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.restore-check .restore-check-top {
+  justify-content: space-between;
+}
+.restore-check .restore-check-top h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.restore-check h3 svg {
+  color: #71e7f6;
+  width: 1.14em;
+  height: 1.14em;
+}
+.restore-check p {
+  margin: 0.58rem 0 0.5rem;
+  line-height: 1.55;
+}
+.rehearsal-status {
+  color: #c8e2f2;
+  font-size: 0.84rem;
+  font-variant-numeric: tabular-nums;
+}
+.drill-caption {
+  display: inline-block;
+  margin-inline-start: 0.55rem;
+  font-size: 0.8rem;
+  color: #b4d6e7;
+}
+@media (max-width: 520px) {
+  .restore-check {
+    padding: 0.7rem;
+  }
+  .restore-check .button {
+    min-height: 2.45rem;
+    padding: 0.45rem 0.64rem;
+  }
+  .rehearsal-status {
+    gap: 0.28rem 0.6rem;
+  }
+}

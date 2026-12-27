@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Version>1.6.0</Version>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <FixtureOrigin Condition="'$(FixtureOrigin)' == ''">https://room.example.invalid:9443</FixtureOrigin>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="Origin" Value="$(FixtureOrigin)" />
+    <AssemblyMetadata Include="UpdateKeySHA256" Value="$(UpdateKeySHA256)" />
+    <ProjectReference Include="../core/Core.csproj" />
+    <Compile Include="../host/AppUpdates.cs;../host/Coordinator.cs;../host/JoinDefaults.cs;../host/Network.cs;../host/Preflight.cs;../host/SteamGame.cs;../host/ModSetup.cs" />
+    <Compile Include="../checks/JoinDefaultsChecks.cs" />
+  </ItemGroup>
+</Project>

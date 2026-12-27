@@ -1,0 +1,217 @@
+.disk-bar,
+.disk-items,
+.disk-items > span,
+.disk-tag,
+.disk-detail-link,
+.disk-head,
+.disk-row,
+.disk-head h3,
+.disk-amount {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+  min-width: 0;
+}
+.disk-bar {
+  grid-column: 1/-1;
+  width: 100%;
+  min-height: 2.7rem;
+  border-top: 1px solid #3c60808f;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+  padding: 0.46rem clamp(18px, 2.55vw, 48px);
+  justify-content: space-between;
+  gap: 1.9em;
+  text-align: left;
+  background: linear-gradient(100deg, #112e4cb5, #06122660);
+}
+.disk-bar:hover,
+.disk-bar:focus-visible {
+  background: #204064a1;
+  color: var(--ink);
+  outline-offset: -4px;
+}
+.disk-items {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.45em 2em;
+}
+.disk-items > span {
+  flex: 1 1 auto;
+}
+.disk-items strong,
+.disk-tag,
+.disk-detail-link,
+.disk-tag svg {
+  white-space: nowrap;
+}
+.disk-items strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.disk-bar svg,
+.disk-head h3 svg {
+  width: 1.18em;
+  height: 1.18em;
+  flex: none;
+  color: var(--accent);
+}
+.disk-tag {
+  color: var(--ink);
+}
+.disk-detail-link {
+  color: var(--accent);
+  gap: 0.45em;
+}
+.disk-meter {
+  display: block;
+  flex: 1;
+  height: 5px;
+  min-width: 24px;
+  max-width: 11vw;
+  background: #4766875e;
+  overflow: hidden;
+  border-radius: 1px;
+}
+.disk-meter > i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #4b98d6, var(--accent));
+}
+.disk-readings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.disk-readings section {
+  padding: 1.08rem 1.2rem;
+  background: linear-gradient(115deg, #102e4f94, #0a192c87);
+  border-top: 2px solid #70d3ee80;
+  min-width: 0;
+}
+.disk-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.55em;
+}
+.disk-head h3,
+.disk-readings h4 {
+  font-size: 1.05rem;
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.disk-row,
+.disk-head > span,
+.disk-amount {
+  font-size: 0.91rem;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.disk-row {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.3em 0.7em;
+}
+.disk-row h4 {
+  font-size: 1rem;
+}
+.disk-amount {
+  margin: 0.55em 0 0.7em;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.25em 0.65em;
+}
+.disk-amount strong {
+  font-size: 1.55rem;
+  line-height: 1.3;
+  color: var(--ink);
+  font-weight: 600;
+}
+.disk-readings .disk-meter {
+  max-width: none;
+  height: 6px;
+}
+.disk-readings [data-level='low'],
+.disk-items [data-level='low'] {
+  --accent: var(--red);
+  border-top-color: var(--red);
+}
+.disk-readings [data-level='low'] strong,
+.disk-readings [data-level='low'] h4 + span,
+.disk-items [data-level='low'] strong {
+  color: var(--red);
+}
+.disk-readings [data-level='unknown'] strong,
+.disk-items [data-level='unknown'] strong {
+  color: var(--gold);
+}
+.disk-trend-label {
+  margin-top: 1.15rem;
+}
+.disk-trend-label span + span {
+  color: var(--ink);
+}
+.disk-trace,
+.disk-wait {
+  width: 100%;
+  height: 4.25rem;
+  color: var(--accent);
+  display: block;
+  margin: 0.4em 0;
+}
+.disk-wait {
+  display: grid;
+  place-items: center;
+  font-size: 0.88rem;
+  background: #020e1c55;
+  color: var(--muted);
+}
+.disk-change {
+  font-size: 0.85rem;
+}
+.disk-foot > span {
+  flex: 1 1 70%;
+}
+@media (max-width: 1060px) {
+  .disk-items .disk-meter,
+  .disk-detail-link svg:first-child {
+    display: none;
+  }
+  .disk-items,
+  .disk-bar {
+    gap: 0.5em 1em;
+  }
+}
+@media (max-width: 690px) {
+  .disk-bar {
+    border: 1px solid #385a7b;
+    background: #091934eb;
+    clip-path: var(--bevel);
+    padding: 0.67em 0.9em;
+    gap: 0.5em;
+    font-size: 0.95rem;
+  }
+  .disk-bar .disk-tag,
+  .disk-detail-link span {
+    display: none;
+  }
+  .disk-items {
+    gap: 0.7em;
+    justify-content: space-around;
+  }
+  .disk-items > span {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.1em;
+    flex: 1 1 auto;
+  }
+  .disk-items strong {
+    font-size: 1.04rem;
+  }
+  .disk-readings section {
+    padding: 0.9rem;
+  }
+}

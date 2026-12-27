@@ -1,30 +1,7 @@
-# Contributing
+# 贡献指南
 
-Dyson Control welcomes focused issues and pull requests. Before changing code,
-read `AGENTS.md`, `docs/ARCHITECTURE.md`, and `docs/SECURITY.md`.
+先读 [AGENTS.md](AGENTS.md)、[安全说明](SECURITY.md) 和 [构建与验收](docs/validation.md)。只提交与改动直接相关的内容。在独立目录执行 `npm ci --ignore-scripts --no-audit --no-fund` 和 `npm run check`。
 
-## Development
+使用合成存档、模拟进程和独立的本机目录。所有影响游戏或世界的操作都要有预览、授权、审计、集成测试和明确的回退行为。把 `.dsv`、`.server` 和已有的 `.moddsv` 视为一组。不要增加通用命令执行、任意文件写入或任意来源的下载接口。
 
-Node.js 24 or newer is required. Install the root, API, and web dependencies:
-
-```powershell
-npm install
-npm run install:all
-```
-
-Run the complete local gate before opening a pull request:
-
-```powershell
-npm run check
-```
-
-## Safety requirements
-
-- Never commit game binaries, Steam credentials/state, real saves, player
-  information, production endpoints, logs, or configuration exports.
-- Do not add an arbitrary command, shell, filesystem-write, or package-download
-  endpoint.
-- Every mutation needs a dry run, durable audit record, explicit capability,
-  integration test, and documented rollback behavior.
-- Treat matching `.dsv` and `.server` files as one atomic save unit.
-- Examples and screenshots must use fictional data and `example.com`.
+示例用虚构路径、`example.com` 与 RFC 5737 示例地址。需要测试局域网范围时按八位组构造合成输入。禁止提交真实地址、Steam 状态、配置、密钥、原始日志、玩家资料、游戏文件和成品分发包。提交前检查暂存内容与生成文件。报告实际验证范围及未完成的设备联机验证。

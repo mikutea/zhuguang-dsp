@@ -1,0 +1,130 @@
+.freight,.crew-lights,.assembly-lights,.dockside .voyage-vista {position:absolute;inset:0;display:block;width:100%;height:100%;overflow:hidden;pointer-events:none}
+.cargo-hop {transform-origin:0 0;opacity:0}
+.cargo-body {animation:cargo-float 1.86s ease-in-out infinite alternate}
+.ion-burn {filter:drop-shadow(0 0 4px #05deff)}
+.cargo-hop.arrival {animation:deck-arrival 13s linear -5.4s infinite}
+.cargo-hop.departure {animation:deck-launch 19s linear -10s infinite}
+.cargo-hop.transfer {animation:deck-transfer 11.4s linear -6.7s infinite}
+@keyframes cargo-float {from{transform:translateY(-2px)}to{transform:translateY(2.7px)}}
+@keyframes deck-arrival {
+  0%{transform:translate(894px,-1060px) rotate(-63deg) scale(-.4,.4);opacity:0}
+  15%{transform:translate(589px,-650px) rotate(-54deg) scale(-1.28,1.28);opacity:1}
+  58%{transform:translate(-21px,5px) rotate(-57deg) scale(-1.9,1.9)}
+  79%{transform:translate(50px,269px) rotate(41deg) scale(1.15);opacity:1}
+  96%,100%{transform:translate(177px,421px) rotate(41deg) scale(.56);opacity:0}
+}
+@keyframes deck-launch {
+  0%{transform:translate(946px,976px) scale(.5);opacity:0}
+  10%{transform:translate(1286px,656px) rotate(-49deg) scale(1.8);opacity:1}
+  40%{transform:translate(1759px,-350px) rotate(-54deg) scale(2.1)}
+  85%{transform:translate(2460px,-996px) rotate(-30deg) scale(1);opacity:1}
+  100%{transform:translate(2996px,-1234px) rotate(-25deg) scale(.31);opacity:0}
+}
+@keyframes deck-transfer {
+  0%{transform:translate(181px,427px) rotate(163deg) scale(.38);opacity:0}
+  12%{transform:translate(-74px,583px) rotate(130deg) scale(1);opacity:1}
+  31%{transform:translate(-25px,921px) rotate(53deg) scale(1.38)}
+  56%{transform:translate(503px,1270px) rotate(15deg) scale(1.6)}
+  84%{transform:translate(924px,1269px) rotate(-28deg) scale(.92);opacity:1}
+  100%{transform:translate(1290px,872px) rotate(-81deg) scale(.53);opacity:0}
+}
+.watch {position:absolute;right:0;bottom:0;width:50%;aspect-ratio:3/2;isolation:isolate}
+.plant-line,.colony,.sill-return {position:absolute;display:block;inset:0;width:100%;height:100%;pointer-events:none}
+.sill-return {overflow:visible}
+.watch .voyage-vista {mask-image:linear-gradient(90deg,transparent,#000 3.4%)}
+.watch .flight-locks {opacity:.72}
+.flight-locks path:first-child {animation:lock-high 3.7s ease-in-out infinite alternate}
+.flight-locks path:nth-child(2) {animation:lock-low 2.35s ease-in-out infinite alternate}
+.flight-locks path:last-child {animation:lock-trailing 2.9s ease-in-out -.44s infinite alternate}
+@keyframes lock-high {
+  from {d:path("M973 312 C908 399 803 258 792 394")}
+  to {d:path("M973 312 C908 395 795 288 779 384")}
+}
+@keyframes lock-low {
+  from {d:path("M943 365 C859 456 765 325 748 456")}
+  to {d:path("M943 365 C859 449 748 352 731 435")}
+}
+@keyframes lock-trailing {
+  from {d:path("M879 418 C814 459 736 390 766 502")}
+  to {d:path("M879 418 C814 451 734 426 749 479")}
+}
+.view-bay {right:-12px;top:-2%;height:104%;width:min(47cqh,36cqw);overflow:visible;pointer-events:none}
+.window-light {filter:drop-shadow(0 0 6px #66caff);animation:window-beacon 4.7s ease-in-out infinite alternate}
+@keyframes window-beacon {from{opacity:.44}to{opacity:.97}}
+.wallpaper .view-bay {display:none}
+.orbital-field[data-renderer] {background-image:none}
+.orbital-field[data-renderer]::before {display:none}
+
+.deep-field {
+  inset:-5%;opacity:.84;
+  background:url('./orbit-sky.webp') center / cover no-repeat;
+  animation:nebula-pan 82s ease-in-out -15s infinite alternate
+}
+/* Choose one sky instead of enlarging the desktop asset on high-DPI displays. */
+@media (min-width:2095px), (min-height:1179px),
+  (min-resolution:1.35dppx) and (min-width:1300px),
+  (min-resolution:1.35dppx) and (min-height:721px),
+  (min-resolution:2.25dppx) {
+  .deep-field {background-image:url('./orbit-nebula.webp')}
+}
+.outer-giant {
+  width:min(9cqw,11.9cqh);aspect-ratio:1;left:7%;top:11.2%;
+  background:url('./orbit-giant.webp') center/contain no-repeat;
+  opacity:.58;filter:drop-shadow(.45cqh .09cqh 1.25cqh #69aeff40);
+  animation:gas-orbit 57s ease-in-out -12s infinite alternate
+}
+
+.orbital-field {
+  position:absolute;left:26.5%;top:82.6%;width:min(18.6cqw,26.8cqh);aspect-ratio:1;
+  background:url('./orbit-world.webp') center / contain no-repeat;
+  transform:translate(-50%,-50%);
+  animation:colony-path 29s ease-in-out -9s infinite alternate;
+  isolation:isolate
+}
+.orbital-field::before {
+  content:"";position:absolute;inset:-11%;z-index:-1;pointer-events:none;
+  background:radial-gradient(closest-side,#2054c200 70%,#307aff73 76%,#2057c230 81%,transparent),
+    radial-gradient(closest-side at 74% 21%,#ffeac7de,#ffa96240 31%,transparent 80%);
+}
+.orbital-field .assembly-lights {overflow:visible}
+@keyframes colony-path {
+  from{transform:translate3d(-51%,-49%,0)}
+  to{transform:translate3d(-49%,-51%,0)}
+}
+@keyframes gas-orbit {
+  from{transform:translate3d(-5%,2%,0)}
+  to{transform:translate3d(35%,9%,0)}
+}
+@keyframes nebula-pan {
+  from{transform:translate3d(-1.4%,.6%,0)}
+  to{transform:translate3d(2.8%,-3.4%,0)}
+}
+.dockside{overflow:hidden}
+.dockside .crew-plane {position:absolute;inset:0}
+.dockside .orbital-field {width:24%;left:37.5%;top:71%}
+@media(max-aspect-ratio:11/10) {
+  .outer-giant{width:min(14.2cqw,8.4cqh);left:4.8%;top:14%}
+  .view-bay {width:34cqw;height:65%}
+  .portal[data-viewing=true] .view-bay {height:104%}
+  .deep-field{background-position:72% center}
+  .assembly-plane .orbital-field {width:max(110px,min(32.5cqw,18.5cqh));left:max(19.7%,62px);top:39%}
+}
+@media (min-aspect-ratio: 1/2) and (max-aspect-ratio:11/10) {
+  .assembly-plane .orbital-field {width:max(110px,min(33cqw,19.2cqh));left:max(20.5%,62px);top:36.6%}
+}
+@media(max-height:690px) and (aspect-ratio > 11/10) {
+  .outer-giant{left:32%;width:min(7.4cqw,9.6cqh);top:max(15%,60px)}
+}
+@media (min-height:691px) and (max-height:810px) and (aspect-ratio > 11/10) {
+  .outer-giant{width:min(8.8cqw,10.2cqh);top:11.3%}
+}
+
+@media(aspect-ratio > 11/10) and (max-aspect-ratio:3/2) {
+  .assembly-plane .orbital-field {width:min(20cqw,26cqh);top:81%;left:26%}
+}
+@media(aspect-ratio > 11/10) and (max-height:690px) {
+  .assembly-plane .orbital-field {left:45.5%;top:73%;width:min(16.5cqw,29cqh)}
+}
+@media(min-aspect-ratio:21/10) and (min-height:691px) {
+  .assembly-plane .orbital-field {left:31%;top:81.6%}
+}
