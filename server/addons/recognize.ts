@@ -55,6 +55,14 @@ async function matchesLoader(opts: AddonOptions, candidate: PackageRecord) {
   )
 }
 
+/** Unlike a legacy adoption, the Starter install must still have its original manifest. */
+export async function matchesStarterInstall(opts: AddonOptions, pkg: PackageRecord) {
+  if (pkg.id === BepInEx) return matchesLoader(opts, pkg)
+  if (await stat(await safe(opts.gameDir, 'BepInEx', 'patchers', pkg.id))) return false
+  const dir = await safe(opts.gameDir, 'BepInEx', 'plugins', pkg.id)
+  return matches(dir, await verifyPlugin(opts.packagesDir, pkg))
+}
+
 /** Do not accept the package lock by itself. Require one exact contents match, with no guess between versions. */
 export async function recognize(
   opts: AddonOptions,

@@ -1,8 +1,11 @@
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import type { Addon, StarterTarget } from '../../shared/addons.js'
 import type { Config } from '../config.js'
 import { checkBootstrapVolumes, verifyBaseline } from './bootstrap.js'
 import { BepInEx, verifiedPayload, verifyPlugin, type PackageRecord } from './catalog.js'
-import { entries, fail, key, PackageError, read, safe, sha, stat } from './files.js'
+import { entries, fail, installedPackages, key, PackageError, read, safe, sha, stat, type AddonOptions } from './files.js'
+import { installedSource, type State } from './history.js'
+import { matchesStarterInstall } from './recognize.js'
 import { checkPluginPaths, download, localPackagePath, writeExclusive } from './stage.js'
 
 // The eight original public Thunderstore archives in the reviewed Nebula 0.9.27
@@ -67,6 +70,44 @@ function records(): PackageRecord[] {
   })
 }
 
+const encodeLock = (packages: PackageRecord[]) =>
+  Buffer.from(JSON.stringify({ community: 'dyson-sphere-program', packages }, null, 2) + '\n')
+
+/** Only offer the shortcut on a complete, unmodified Starter installation. A
+ * matching manifest or release number alone does not identify installed bytes. */
+export async function starterSides(opts: AddonOptions, mods: Addon[], state: State): Promise<StarterTarget[]> {
+  if (opts.demo || state.pending) return []
+  const packages = records()
+  const targets: StarterTarget[] = []
+  const loader = state.changes.find(c => c.loader)
+  const receipt = loader?.files.find(f => f.target === installedPackages)?.after
+  if (!receipt) return []
+  for (const pkg of packages) {
+    const mod = mods.find(m => m.id === pkg.id)
+    if (!mod?.enabled || !mod.managed || mod.version !== pkg.version ||
+        (mod.locked && mod.locked !== pkg.version)) return []
+    if (pkg.id === BepInEx) {
+      if (loader?.loader?.to !== pkg.version) return []
+    } else {
+      const source = installedSource(state, pkg.id)
+      if (source?.version !== pkg.version || source.sha256 !== pkg.sha256) return []
+    }
+    if (mod.side === 'unknown') targets.push({ id: pkg.id, version: pkg.version })
+  }
+  // Skip all archive and tree comparisons once the owner has made their choices.
+  if (!targets.length) return []
+  try {
+    if (!(await read(opts.lockFile))?.equals(encodeLock(packages))) return []
+    const installed = await read(await safe(opts.gameDir, ...installedPackages.split('/')))
+    if (!installed || sha(installed) !== receipt.hash) return []
+    for (const pkg of packages) if (!(await matchesStarterInstall(opts, pkg))) return []
+  } catch {
+    // A failed optional verification must not take away manual management.
+    return []
+  }
+  return targets
+}
+
 function layout(config: Config) {
   const { dataDir, packagesDir, lockFile } = config
   const home = dirname(dataDir)
@@ -90,7 +131,7 @@ async function prepare(config: Config, options: Options) {
   const { signal, onProgress } = options
   const applied = options.apply === true
   const packages = records()
-  const lock = Buffer.from(JSON.stringify({ community: 'dyson-sphere-program', packages }, null, 2) + '\n')
+  const lock = encodeLock(packages)
   const lockSha256 = sha(lock)
   const check = () => {
     if (signal?.aborted) fail('已取消准备，已经核验的文件会保留。')

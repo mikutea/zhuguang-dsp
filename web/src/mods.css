@@ -1,3 +1,36 @@
+.starter-sides {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.9rem 1.5rem;
+  margin-bottom: 1rem;
+  padding: 1rem;
+  background: var(--inset);
+  border-left: 2px solid var(--accent);
+}
+.starter-sides > div {
+  flex: 1 1 29rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.starter-sides strong,
+.starter-sides li span {
+  color: var(--accent);
+}
+.starter-sides p {
+  margin: 0.3rem 0 0.55rem;
+}
+.starter-sides ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem 1.2rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.starter-sides .button {
+  white-space: normal;
+}
 .author-schedule,
 .author-result {
   display: flex;

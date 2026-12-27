@@ -4,10 +4,12 @@ import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
+import { maintenance } from '../../shared/contracts.js'
 import { demoConfig } from '../config.js'
 import { checkBootstrapVolumes, verifiedBootstrapMods } from './bootstrap.js'
 import { Api, BepInEx, Nebula, sourceUrl } from './catalog.js'
-import { PackageError, safe, sha } from './files.js'
+import { PackageError, safe, sha, treeHash } from './files.js'
+import { Addons, addonActionSchema } from './index.js'
 import { localPackagePath } from './stage.js'
 import { prepareStarter } from './starter.js'
 
@@ -142,9 +144,117 @@ test('an explicit download only requests fixed sources, refuses invalid bytes an
   await assert.rejects(stat(f.config.lockFile), { code: 'ENOENT' })
 })
 
+test('Starter confirmation is a bounded side action only and cannot target a demo installation', async t => {
+  const f = await fixture(t)
+  const target = { id: 'CommonAPI-DSPModSave', version: '1.2.2' }
+  const action = addonActionSchema.parse({ type: 'side', side: 'both', starter: [target] })
+  assert.equal(maintenance({ type: 'addon', change: action }), false)
+  for (const patch of [
+    { id: target.id }, { side: 'server' }, { side: 'client' }, { starter: [] },
+    { starter: Array(6).fill(target) }, { starter: [{ ...target, file: 'other' }] },
+    { starter: [{ id: '../escape', version: target.version }] }, { starter: [{ id: target.id }] }
+  ]) assert.equal(addonActionSchema.safeParse({ ...action, ...patch }).success, false)
+  const api = new Addons({ ...f.config, gameDir: join(f.home, 'demo'), demo: true })
+  await api.init()
+  t.after(() => api.close())
+  assert.equal((await api.snapshot()).starterSides, undefined)
+  await assert.rejects(api.run(action), /未修改任何项目/)
+  assert.equal(f.network.mock.callCount(), 0)
+})
+
 // Optional integration fixture. Never download or embed third-party binaries.
 // The operator explicitly supplies a reviewed, local eight-archive directory.
 const approved = process.env.DYSON_TEST_STARTER_DIR
+if (approved) test('Starter confirms exactly the reviewed sides in one write, leaving Bridge and custom assignments alone', async t => {
+  const f = await fixture(t)
+  checkBootstrapVolumes([approved])
+  const source = await localPackagePath(approved, 'repo')
+  const { packages } = await prepareStarter(f.config)
+  for (const pkg of packages)
+    await copyFile(await safe(source, pkg.file), join(f.repo, pkg.file), constants.COPYFILE_EXCL)
+  await prepareStarter(f.config, { apply: true })
+  const gameDir = join(f.home, 'synthetic game')
+  await mkdir(gameDir)
+  await writeFile(join(gameDir, 'DSPGAME.exe'), 'fixture only')
+  const api = new Addons({ ...f.config, gameDir, demo: false, isStopped: async () => true })
+  await api.init()
+  t.after(() => api.close())
+  const install = async (id: string) => {
+    const { version } = packages.find(pkg => pkg.id === id)!
+    await api.run({ type: 'install', id, version })
+  }
+  await install(BepInEx)
+  assert.equal((await api.snapshot()).starterSides, undefined)
+  await install(Nebula)
+  const plugins = join(gameDir, 'BepInEx', 'plugins')
+  await writeFile(join(plugins, 'DysonControlBridge.dll'), 'fixture only')
+  const expectedTargets = packages.filter(p => ![BepInEx, Nebula, Api].includes(p.id))
+    .map(({ id, version }) => ({ id, version }))
+  const initial = await api.snapshot()
+  assert.equal(initial.mods.length, 9)
+  assert.deepEqual(initial.starterSides, expectedTargets)
+  const action = { type: 'side' as const, side: 'both' as const, starter: expectedTargets }
+  const history = join(f.data, 'addons', 'history.json')
+  const before = await readFile(history)
+  await api.validate(action)
+  for (const starter of [
+    expectedTargets.slice(1), [...expectedTargets].reverse(),
+    [{ ...expectedTargets[0], version: '3.0.0' }, ...expectedTargets.slice(1)],
+    [{ id: 'Other-Plugin', version: '1.0.0' }, ...expectedTargets.slice(1)]
+  ]) await assert.rejects(api.run({ ...action, starter }), /未修改任何项目/)
+  const first = expectedTargets[0]
+  const noSource = JSON.parse(before.toString())
+  for (const entry of noSource.changes) {
+    for (const file of entry.files) if (file.target === first.id) delete file.after.upstream
+  }
+  await writeFile(history, JSON.stringify(noSource))
+  assert.equal((await api.snapshot()).starterSides, undefined)
+  await assert.rejects(api.run(action), /未修改任何项目/)
+  await writeFile(history, before)
+  const manifest = join(plugins, first.id, 'manifest.json')
+  const manifestBytes = await readFile(manifest)
+  await writeFile(manifest, JSON.stringify({ ...JSON.parse(manifestBytes.toString()), version_number: '1.2.3' }))
+  assert.equal((await api.snapshot()).starterSides, undefined)
+  await assert.rejects(api.run(action), /未修改任何项目/)
+  await writeFile(manifest, manifestBytes)
+  const dll = join(plugins, first.id, (await readdir(join(plugins, first.id))).find(n => n.endsWith('.dll'))!)
+  for (const file of [dll, join(gameDir, 'winhttp.dll'), join(f.repo, packages[0].file)]) {
+    const original = await readFile(file)
+    await writeFile(file, Buffer.alloc(original.length, 1))
+    assert.equal((await api.snapshot()).starterSides, undefined)
+    await assert.rejects(api.run(action), /未修改任何项目/)
+    await writeFile(file, original)
+  }
+  assert.deepEqual(await readFile(history), before)
+  const originalTree = await treeHash(gameDir)
+  await api.run(action)
+  const complete = await api.snapshot()
+  assert.equal(complete.mods.filter(m => m.side === 'both').length, 8)
+  assert.equal(complete.mods.find(m => m.id === 'DysonControlBridge.dll')?.side, 'server')
+  assert.equal(complete.profile?.count, 8)
+  assert.equal(complete.starterSides, undefined)
+  assert.equal(complete.changes.length, initial.changes.length + 1)
+  // Replay the same temporary installation with two prior manual choices.
+  await writeFile(history, before)
+  await api.run({ type: 'side', id: first.id, side: 'server' })
+  await api.run({ type: 'side', id: expectedTargets[1].id, side: 'client' })
+  const updated = await api.snapshot()
+  assert.deepEqual(updated.starterSides, expectedTargets.slice(2))
+  await assert.rejects(api.run(action), /未修改任何项目/)
+  const remaining = { ...action, starter: updated.starterSides! }
+  await api.run(remaining)
+  const after = await api.snapshot()
+  assert.equal(after.starterSides, undefined)
+  assert.equal(after.changes.length, updated.changes.length + 1)
+  for (const mod of after.mods) {
+    const previous = updated.mods.find(m => m.id === mod.id)!
+    assert.equal(mod.side, previous.side === 'unknown' ? 'both' : previous.side)
+  }
+  await assert.rejects(api.run(remaining), /未修改任何项目/)
+  assert.equal(await treeHash(gameDir), originalTree)
+  assert.equal(f.network.mock.callCount(), 0)
+})
+
 if (approved) test('local originals produce the reviewed lock and a failed transfer resumes with only missing files', async t => {
   checkBootstrapVolumes([approved])
   const source = await localPackagePath(approved, 'repo')

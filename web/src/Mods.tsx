@@ -658,6 +658,32 @@ function Discovery({ items, run, busy }: Actions & { items: AddonOffer[] }) {
     </div>
   )
 }
+function StarterSides({ targets, run, busy }: Actions & { targets: NonNullable<AddonSnapshot['starterSides']> }) {
+  const [submitted, setSubmitted] = useState(false)
+  useEffect(() => {
+    if (!busy) setSubmitted(false)
+  }, [busy])
+  return (
+    <section className="starter-sides" aria-label="基础模组适用端">
+      <div>
+        <strong role="status">
+          {submitted && busy ? '正在复核并保存 ' + targets.length + ' 项…' : '基础模组 · 已确认 ' + (8 - targets.length) + ' / 8 项'}
+        </strong>
+        <p className="secondary small">仅将下列模组设为双端。保留已有选择，不下载文件或重启游戏。</p>
+        <ul className="small">
+          {targets.map(item => <li key={item.id}>{item.id} <span>{item.version}</span></li>)}
+        </ul>
+      </div>
+      <Button tone="accent" disabled={busy} onClick={() => {
+        setSubmitted(true)
+        run({ type: 'addon', change: { type: 'side', side: 'both', starter: targets } })
+      }}>
+        确认基础模组两端安装（{targets.length} 项）
+      </Button>
+    </section>
+  )
+}
+
 export default function Mods({ revision, run, busy }: PageProps) {
   const { data, error, refetch, loading } = useData<AddonSnapshot>('addons', revision)
   const [tab, setTab] = useState<keyof typeof tabs>('list')
@@ -708,6 +734,9 @@ export default function Mods({ revision, run, busy }: PageProps) {
               已启用 {data.mods.filter(m => m.enabled).length} / {data.mods.length}
             </span>
           </div>
+          {!!data.starterSides?.length && (
+            <StarterSides targets={data.starterSides} run={run} busy={busy || loading} />
+          )}
           {data.issues.length > 0 && <Banner kind="warn">{data.issues[0]}</Banner>}
           {list.length ? (
             <table className="records mod-list">

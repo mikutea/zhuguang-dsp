@@ -69,8 +69,14 @@ export interface ClientArchive {
   count: number
   stale: boolean
 }
+export interface StarterTarget {
+  id: string
+  version: string
+}
 export interface AddonSnapshot {
   mods: Addon[]
+  /** Still unassigned members of the verified Starter installation, in review order. */
+  starterSides?: StarterTarget[]
   offers: AddonOffer[]
   changes: AddonChange[]
   configs: string[]
@@ -108,6 +114,7 @@ export type AddonAction =
       approved: true
     }
   | { type: 'side'; id: string; side: AddonSide }
+  | { type: 'side'; starter: StarterTarget[]; side: 'both' }
   | { type: 'pin'; id: string; locked: boolean }
   | { type: 'restore'; id: string }
   | {
