@@ -47,6 +47,17 @@ function Test-PrivatePanelSettings([string]$File) {
     return $configuration
 }
 
+function Assert-PanelConfiguration([string]$Folder, [string]$Role) {
+    $cli = Get-PanelFile ([IO.Path]::Combine($Folder, 'dist\server\cli.js'))
+    if (!$privateFile) { return }
+    # Never forward native output or error details from a private configuration.
+    try {
+        & $node $cli validate $privateFile *> $null
+        $valid = $LASTEXITCODE -eq 0
+    } catch { $valid = $false }
+    Assert-PanelCondition $valid "Private configuration did not validate against the $Role."
+}
+
 function Install-PanelFiles([object]$Preview) {
     $destination = Get-PanelFolder $Preview
     Assert-PanelCondition (!(Test-Path -LiteralPath $destination)) 'Do not overwrite an installed version.'
@@ -63,11 +74,7 @@ function Install-PanelFiles([object]$Preview) {
     try {
         & $node $npm @npmArgs *> $null
         Assert-PanelCondition ($LASTEXITCODE -eq 0) 'Dependency preparation failed. Check npm and its cache. The previous version is unchanged.'
-        $cli = Get-PanelFile ([IO.Path]::Combine($stage, 'dist\server\cli.js'))
-        if ($privateFile) {
-            & $node $cli validate $privateFile *> $null
-            Assert-PanelCondition ($LASTEXITCODE -eq 0) 'Private configuration did not validate against the candidate.'
-        }
+        Assert-PanelConfiguration $stage 'candidate'
     } finally { Pop-Location }
     $tree = Get-PanelTreeDigest $stage
     # Both paths are our own immediate children of the same checked local versions directory.
@@ -117,7 +124,7 @@ function Invoke-PanelManagement {
         Assert-PanelCondition ($Action -ne 'Check' -or $ConfigPath) 'Check requires an absolute private configuration path.'
         if ($ConfigPath) {
             $privateFile = Get-PanelFile $ConfigPath
-            $settings = Test-PrivatePanelSettings $privateFile
+            if ($Action -ne 'Rollback' -or !$Apply) { $settings = Test-PrivatePanelSettings $privateFile }
         }
     }
     $target = if ($incoming) { [string]$incoming.version } else { '' }
@@ -138,6 +145,7 @@ function Invoke-PanelManagement {
         Assert-PanelCondition (!(Get-ChildItem -LiteralPath $root -Force)) 'Installation root changed.'
     }
     $lockPath = [IO.Path]::Combine($root, '.panel-operation.lock')
+    $rollbackConfig = $null
     $lock = [IO.FileStream]::new($lockPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
     try {
         if (!$initialized) { Set-PanelDocument $record $state }
@@ -146,6 +154,12 @@ function Invoke-PanelManagement {
             Assert-PanelCondition (($again | ConvertTo-Json -Depth 8 -Compress) -ceq ($state | ConvertTo-Json -Depth 8 -Compress)) 'Installation changed during review.'
         }
         [void][IO.Directory]::CreateDirectory($versions)
+        if ($Action -eq 'Rollback' -and $privateFile) {
+            # Keep the same file readable but protected from writes and replacement
+            # through validation, task activation (including recovery) and commit.
+            $rollbackConfig = [IO.File]::OpenRead($privateFile)
+            $settings = Test-PrivatePanelSettings $privateFile
+        }
         $oldTask = $null
         $newTask = $null
         if ($state.startup) {
@@ -158,6 +172,11 @@ function Invoke-PanelManagement {
         if ($isRelease) { $incoming = Install-PanelFiles $incoming }
         if ($incoming) {
             Assert-InstalledPanel $incoming
+            if ($rollbackConfig) {
+                Assert-InstalledPanel $state.active
+                Assert-PanelConfiguration (Get-PanelFolder $state.active) 'active release'
+                Assert-PanelConfiguration (Get-PanelFolder $incoming) 'rollback target'
+            }
             if ($StartupTask) {
                 $newTask = New-PanelLaunch (Get-PanelFolder $incoming) $node $privateFile $settings $incoming.version
             }
@@ -191,7 +210,10 @@ function Invoke-PanelManagement {
             throw 'Panel: Could not commit the new selection. Inspect current status before retrying.'
         }
         return [pscustomobject]@{ operation = $Action; preview = $false; active = $target; startupRegistered = ($null -ne $newTask); healthChecked = ($null -ne $newTask) }
-    } finally { $lock.Dispose() }
+    } finally {
+        if ($rollbackConfig) { $rollbackConfig.Dispose() }
+        $lock.Dispose()
+    }
 }
 
 try { Invoke-PanelManagement }

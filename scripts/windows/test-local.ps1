@@ -17,12 +17,24 @@ function Assert-Fixture([bool]$Ok, [string]$Label) {
 
 function Assert-Refused([scriptblock]$Op, [string]$Expected) {
     $failed = $false
-    try { & $Op | Out-Null }
+    try {
+        & $Op *>&1 | ForEach-Object {
+            Assert-Fixture ([string]$_ -notmatch 'fixture-private-detail') 'validator output must stay private'
+        }
+    }
     catch {
         $failed = $true
+        Assert-Fixture ($_.Exception.Message -notmatch 'fixture-private-detail') 'validator error must stay private'
         if ($_.Exception.Message -notmatch $Expected) { throw }
     }
     Assert-Fixture $failed ('Expected rejection: ' + $Expected)
+}
+
+function Set-TestSettings([string]$Folder, [string]$Reject = '') {
+    $settings = @{ mode = 'windows'; port = 13026; reject = $Reject; dataDir = $Folder; backupDir = $Folder;
+        packagesDir = $Folder; lockFile = $Folder; game = @{ root = $Folder; saveDirectory = $Folder;
+            logFile = $Folder; bridgeDirectory = $Folder; bridgeSecretFile = $Folder } }
+    [IO.File]::WriteAllText($private, ($settings | ConvertTo-Json -Depth 4), $utf8)
 }
 
 function New-TestBundle([string]$Version, [string]$Extra = '') {
@@ -40,6 +52,23 @@ function New-TestBundle([string]$Version, [string]$Extra = '') {
             try {
                 $text = if ($name -eq 'package.json') {
                     @{ name = 'dyson-control'; version = $Version; type = 'module' } | ConvertTo-Json -Compress
+                } elseif ($name -eq 'dist/server/cli.js') {
+                    @'
+import fs from 'node:fs'
+const [, , command, file] = process.argv
+if (command !== 'validate' || !file || process.argv.length !== 4) process.exit(2)
+const { version } = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
+const settings = JSON.parse(fs.readFileSync(file, 'utf8'))
+// During rollback a second writer must be refused, even between validators.
+try { fs.closeSync(fs.openSync(file, 'r+')); process.exit(3) }
+catch (e) { if (!['EACCES', 'EPERM', 'EBUSY'].includes(e.code)) throw e }
+fs.appendFileSync(file + '.checks', version + '\n')
+if (settings.reject === version) {
+  console.log('fixture-private-detail')
+  console.error('fixture-private-detail')
+  process.exit(4)
+}
+'@
                 } else { 'fixture' }
                 $payload = $utf8.GetBytes($text)
                 $stream.Write($payload, 0, $payload.Length)
@@ -57,10 +86,8 @@ try {
     $b = New-TestBundle '1.0.0-rc.2'
     $preview = & $manager -Action Install @a
     Assert-Fixture ($preview.preview -and !(Test-Path -LiteralPath $root)) 'preview is read-only'
-    $private = Join-Path $testFolder 'test-only.json'
-    $settings = @{ mode = 'windows'; dataDir = $temp; backupDir = $temp; packagesDir = $temp; lockFile = $temp;
-        game = @{ root = $temp; saveDirectory = $temp; logFile = $temp; bridgeDirectory = $temp; bridgeSecretFile = $temp } }
-    [IO.File]::WriteAllText($private, ($settings | ConvertTo-Json -Depth 4), $utf8)
+    $private = Join-Path $testFolder 'test only.json'
+    Set-TestSettings $temp
     Assert-Refused { & $manager -Action Install @a -ConfigPath $private -Apply } 'separate from all private data'
     $wrong = $a.Clone()
     $wrong.Sha256 = '0' * 64
@@ -83,8 +110,43 @@ try {
     [IO.File]::WriteAllText($previous, 'different', $utf8)
     Assert-Refused { & $manager -Action Rollback -InstallRoot $root -Apply } 'changed'
     [IO.File]::WriteAllText($previous, 'fixture', $utf8)
+    $data = Join-Path $testFolder 'private data'
+    $checks = $private + '.checks'
+    $record = Join-Path $root 'panel-next.json'
+    $before = [IO.File]::ReadAllText($record)
+    Set-TestSettings $data '1.0.0-rc.2'
+    $preview = & $manager -Action Rollback -InstallRoot $root -ConfigPath $private
+    Assert-Fixture ($preview.preview -and !(Test-Path -LiteralPath $checks)) 'rollback preview runs no CLI'
+    Assert-Refused { & $manager -Action Rollback -InstallRoot $root -StartupTask -Apply } 'configuration path'
+    Assert-Refused { & $manager -Action Rollback -InstallRoot $root -ConfigPath $private -Apply } 'active release'
+    Assert-Fixture ([IO.File]::ReadAllText($record) -ceq $before -and
+        [IO.File]::ReadAllText($checks).Trim() -ceq '1.0.0-rc.2') 'incompatible active release stops before target'
+    Set-TestSettings $data '1.0.0-rc.1'
+    & {
+        # Load the manager without touching tasks, then substitute in-memory task operations.
+        . $manager -Action Status -InstallRoot $root -ConfigPath $private -StartupTask -Apply | Out-Null
+        $Action = 'Rollback'
+        $sim = @{ checked = $false; changed = $false }
+        function Get-OwnedPanelTask([object]$Expected) {
+            $sim.checked = $Expected.version -ceq '1.0.0-rc.2'
+            return @{ State = 'Ready' }
+        }
+        function Set-PanelTask { $sim.changed = $true; throw 'Unexpected task switch' }
+        $installed = Read-PanelDocument $record
+        $installed.startup = $true
+        Set-PanelDocument $record $installed
+        $withTask = [IO.File]::ReadAllText($record)
+        Assert-Refused { Invoke-PanelManagement } 'rollback target'
+        Assert-Fixture ($sim.checked -and !$sim.changed -and [IO.File]::ReadAllText($record) -ceq $withTask) 'task and selection unchanged'
+        $installed.startup = $false
+        Set-PanelDocument $record $installed
+    }
+    Assert-Fixture (([IO.File]::ReadAllLines($checks) -join ',') -ceq '1.0.0-rc.2,1.0.0-rc.2,1.0.0-rc.1') 'active and target validators'
+    Set-TestSettings $data
+    $checked = & $manager -Action Rollback -InstallRoot $root -ConfigPath $private -Apply
+    Assert-Fixture ($checked.active -eq '1.0.0-rc.1' -and [IO.File]::ReadAllLines($checks).Length -eq 5) 'compatible rollback'
     $back = & $manager -Action Rollback -InstallRoot $root -Apply
-    Assert-Fixture ($back.active -eq '1.0.0-rc.1') 'rollback'
+    Assert-Fixture ($back.active -eq '1.0.0-rc.2' -and [IO.File]::ReadAllLines($checks).Length -eq 5) 'directory rollback without configuration'
     $removed = & $manager -Action Uninstall -InstallRoot $root -Apply
     Assert-Fixture (!$removed.active -and !(Test-Path -LiteralPath $previous)) 'uninstall'
     $retired = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'retired-*')
@@ -119,7 +181,7 @@ try {
         $sim.failed = @('new', 'old')
         Assert-Refused { Set-PanelTask $old $new } 'recovery could not be verified'
     }
-    Write-Output ('PASS PowerShell ' + $PSVersionTable.PSVersion.ToString() + ' - preview, checksum, unsafe paths, links, duplicates, install, failed upgrade, upgrade, tamper rejection, rollback, recoverable uninstall, candidate recovery. npm and startup stubs. No tasks or services.')
+    Write-Output ('PASS PowerShell ' + $PSVersionTable.PSVersion.ToString() + ' - preview, checksum, unsafe paths, links, duplicates, install, failed upgrade, upgrade, tamper rejection, guarded and unconfigured rollback, recoverable uninstall, candidate recovery. npm and startup stubs. No tasks or services.')
 } finally {
     $absolute = [IO.Path]::GetFullPath($testFolder)
     Assert-Fixture ([IO.Path]::GetDirectoryName($absolute) -ieq $temp -and [IO.Path]::GetFileName($absolute) -cmatch '^dyson-next-test-[a-f0-9]{32}$') 'temporary root containment'
