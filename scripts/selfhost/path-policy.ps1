@@ -49,6 +49,17 @@ function Read-DysonJson([string]$File, [long]$MaxBytes) {
     catch { throw 'Expected a valid private UTF-8 JSON file.' }
 }
 
+# The current vault journal is rooted in the panel's dataDir, not in Host.
+# Reject all entries (including empty files and links) and unreadable paths.
+function Assert-DysonVaultClear([string]$DataDirectory) {
+    try {
+        Assert-DysonPath $DataDirectory Directory
+        Assert-DysonPath ([IO.Path]::Combine($DataDirectory,'vault','vault-restore.json')) New
+    } catch {
+        throw 'Vault restore pending or not verifiable. Let the panel recover first. Do not remove the journal.'
+    }
+}
+
 function Assert-DysonWorld([string]$SaveDirectory) {
     Assert-DysonPath $SaveDirectory Directory
     Assert-DysonPath (Join-Path $SaveDirectory '.dyson-fixture-v1.json') New

@@ -83,6 +83,7 @@ Assert-DysonLog $game.logFile
 Assert-DysonSeparate @($hostRoot,$private,$game.root,$game.saveDirectory,$game.bridgeDirectory,$config.dataDir,
     $config.backupDir,$config.packagesDir,[IO.Path]::GetDirectoryName($game.logFile))
 Assert-DysonSeparate @($ConfigPath,$key,$hostRoot,$game.root,$game.saveDirectory,$game.bridgeDirectory)
+Assert-DysonVaultClear $config.dataDir
 $spec = New-DysonTaskSpec $game $hostRoot
 $task = Get-DysonTask $spec.name
 $documents = Join-Path $hostRoot 'documents'
@@ -97,14 +98,15 @@ $files = [ordered]@{
 }
 $planFile = Join-Path $hostRoot 'plan.json'
 $installed = Join-Path $hostRoot 'installed.json'
-$identity = Get-DysonHash (@($spec.name,$spec.arguments,$spec.sid,$key,$game.bridgeDirectory) -join '|')
+$identity = Get-DysonHash (@($spec.name,$spec.arguments,$spec.sid,$key,$game.bridgeDirectory,$ConfigPath,$config.dataDir) -join '|')
 $binding = @('[Bridge]', "ControlDirectory = $($game.bridgeDirectory)", "SecretFile = $key",
     "ExpectedSaveDirectory = $($game.saveDirectory)", '') -join [Environment]::NewLine
 Assert-DysonStopped
 
 if ($Rollback) {
     $plan = Read-DysonJson $planFile 4096
-    if ($plan.schema -ne 1 -or $plan.identity -cne $identity -or $plan.id -cnotmatch '^[0-9a-f]{32}$' -or
+    if ($plan.schema -ne 1 -or $plan.identity -cne $identity -or $plan.dataDir -ine $config.dataDir -or
+        $plan.configFile -ine [IO.Path]::GetFileName($ConfigPath) -or $plan.id -cnotmatch '^[0-9a-f]{32}$' -or
         $plan.hashes.cfg -cne (Get-DysonHash $binding)) {
         throw 'The original private configuration and installing account are required.'
     }
@@ -187,6 +189,8 @@ $plan = [ordered]@{
     schema = 1
     id = [guid]::NewGuid().ToString('N')
     identity = $identity
+    configFile = [IO.Path]::GetFileName($ConfigPath)
+    dataDir = $config.dataDir
     hashes = [ordered]@{ dll = $BridgeSha256.ToLowerInvariant(); cfg = Get-DysonHash $binding; path = Get-DysonHash $documents }
     targetUps = $TargetUps
     createKey = $newKey
@@ -224,6 +228,7 @@ try {
     Assert-DysonSaveLink $alias $game.saveDirectory
     Write-DysonEvent 'host-prepared'
     Assert-DysonStopped
+    Assert-DysonVaultClear $config.dataDir
     Assert-DysonWorld $game.saveDirectory
     if (!(Test-Path -LiteralPath $configs)) { $null = [IO.Directory]::CreateDirectory($configs) }
     Assert-DysonPath $configs Directory
@@ -237,6 +242,7 @@ try {
     Write-DysonEvent 'game-files-added'
     Assert-DysonSteam
     Assert-DysonStopped
+    Assert-DysonVaultClear $config.dataDir
     Register-DysonTask $spec
     Assert-DysonTask $spec (Get-DysonTask $spec.name)
     Write-DysonNew $installed ($plan | ConvertTo-Json -Compress -Depth 4)

@@ -128,6 +128,15 @@ function Invoke-SpecChecks {
     if ([IO.File]::ReadAllText($foreign) -cne 'fixture') { throw 'Foreign binding changed.' }
     [IO.File]::Move($foreign,"$foreign.held")
     if ($global:queued -or (Test-Path -LiteralPath $hostRoot)) { throw 'Failed preflight wrote installation data.' }
+    $vault = Join-Path $config.dataDir 'vault'
+    [void][IO.Directory]::CreateDirectory($vault)
+    $guard = Join-Path $vault 'vault-restore.json'
+    [IO.File]::WriteAllText($guard,'{"phase":"partial"}')
+    Assert-SpecRefused { & $installer @params } 'Vault restore'
+    Assert-SpecRefused { & $installer @params -Apply } 'Vault restore'
+    if ($global:queued -or (Test-Path -LiteralPath $hostRoot) -or (Test-Path -LiteralPath $foreign) -or
+        (Test-Path -LiteralPath $game.bridgeSecretFile)) { throw 'Pending restore wrote installation files.' }
+    [IO.File]::Move($guard,"$guard.held")
     $setup = & $installer @params -Apply
     if ($setup.action -ne 'installed' -or $global:ran -or !$global:queued -or
         [IO.FileInfo]::new($game.bridgeSecretFile).Length -ne 64) { throw 'Invalid install state.' }
@@ -139,6 +148,28 @@ function Invoke-SpecChecks {
     $settings = Join-Path $hostRoot 'game-startup\settings.json'
     $start = Join-Path $hostRoot 'scripts\windows\start-game.ps1'
     $launch = @{ GameRoot=$game.root; SaveDirectory=$game.saveDirectory; SettingsPath=$settings; LogFile=$game.logFile; ProcessPriority='AboveNormal' }
+    foreach ($recordName in 'plan.json','installed.json') {
+        $record = [IO.File]::ReadAllText((Join-Path $hostRoot $recordName)) | ConvertFrom-Json
+        if ($record.dataDir -ine $config.dataDir -or $record.configFile -cne 'control.config.json') { throw 'Missing vault binding.' }
+    }
+    # Each save file is present and non-empty. An interrupted transaction still blocks startup.
+    Assert-DysonWorld $game.saveDirectory
+    [IO.File]::Move("$guard.held",$guard)
+    Assert-SpecRefused { & $start @launch } 'Vault restore'
+    Assert-SpecRefused { & $installer -ConfigPath $configFile -Rollback -Apply } 'Vault restore'
+    if ($global:ran -or !$global:queued -or [IO.File]::ReadAllText($guard) -cne '{"phase":"partial"}') { throw 'Pending restore was ignored or changed.' }
+    $privateText = [IO.File]::ReadAllText($configFile)
+    $other = $privateText | ConvertFrom-Json
+    $other.dataDir = Join-Path $env:DYSON_SPEC_HOME 'OtherData'
+    [void][IO.Directory]::CreateDirectory($other.dataDir)
+    try {
+        [IO.File]::WriteAllText($configFile,($other | ConvertTo-Json -Depth 8))
+        Assert-SpecRefused { & $start @launch } 'vault or game binding changed'
+    } finally { [IO.File]::WriteAllText($configFile,$privateText) }
+    [IO.File]::WriteAllText($guard,'')
+    Assert-SpecRefused { & $start @launch } 'Vault restore'
+    if ($global:ran) { throw 'Invalid or redirected vault allowed startup.' }
+    [IO.File]::Move($guard,"$guard.held")
     $original = [IO.File]::ReadAllText($settings)
     [IO.File]::WriteAllText($settings,$original.Replace('_lastexit_','other'))
     Assert-SpecRefused { & $start @launch } 'Invalid managed startup'

@@ -33,6 +33,8 @@ jobs:
       - name: Verify installer on PowerShell 7
         shell: pwsh
         run: .\scripts\windows\test-local.ps1
+      - name: Verify game setup, interrupted restore guard and rollback with synthetic game files
+        run: node --import tsx scripts/selfhost/tests/verify.ts
       - run: npm run release
       - name: Verify offline setup and AI inspection
         shell: powershell

@@ -324,10 +324,10 @@ test('legacy key refuses invalid files and broad permissions without changing th
     const broad = execFileSync(join(system, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
       ['-NoProfile', '-NonInteractive', '-Command',
         "$me=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; " +
-        "(Get-Acl -LiteralPath $env:DSP_TEST_BLANK).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | " +
+        "[IO.File]::GetAccessControl($env:DSP_TEST_BLANK).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | " +
         "Where-Object { $_.AccessControlType -eq 'Allow' -and $_.IdentityReference.Value -notin @($me,'S-1-5-18','S-1-5-32-544') } | " +
         "ForEach-Object { [Console]::Write('x') }"],
-      { windowsHide: true, timeout: 5000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      { windowsHide: true, timeout: 15000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
         env: { SystemRoot: system, WINDIR: system, DSP_TEST_BLANK: f.keyFile } })
     if (broad) await denied()
     else t.diagnostic('The runner already restricts temporary files to the service account, system and administrators.')

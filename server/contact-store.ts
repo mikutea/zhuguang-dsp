@@ -17,11 +17,16 @@ const header = 1 + ivSize + tagSize
 const aclCheck = String.raw`
 $ErrorActionPreference='Stop'
 $allowed = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544')
-foreach ($path in @($env:DSP_CONTACT_DIR,$env:DSP_CONTACT_FILE)) {
-  if (!$path) { continue }
-  $acl = Get-Acl -LiteralPath $path
+# The service runs Windows PowerShell 5.1 with a minimal environment.
+# Read the same ACLs directly so module discovery cannot stall a request.
+$items = @([IO.Directory]::GetAccessControl($env:DSP_CONTACT_DIR))
+if ($env:DSP_CONTACT_FILE) { $items += [IO.File]::GetAccessControl($env:DSP_CONTACT_FILE) }
+foreach ($acl in $items) {
+  if (!$acl) { throw 'acl' }
   if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $allowed) { throw 'owner' }
-  foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+  $rules = $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+  if (!$rules.Count) { throw 'acl' }
+  foreach ($rule in $rules) {
     if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $allowed) { throw 'acl' }
   }
 }

@@ -42,6 +42,7 @@ function Get-ZgKnownReason([string]$reason) {
         'steam' { return '请用专服账户交互登录 Steam，并保持登录。' }
         'running|stop DSP|active game|game process' { return '请先正常退出游戏并核对进程。' }
         'task already exists|already exists|expected.*new|new path' { return '已有同名任务或文件。请保留原件，核实是否已有宿主，勿重复首装。' }
+        'vault restore' { return '存档恢复尚未完成或无法确认。请先让控制台完成恢复并核对整组存档，勿手动删除事务文件。' }
         'save|world|_lastexit_' { return '请核对多人世界整组文件、独立存档目录与备份。' }
         'nebula|BepInEx|preloader|doorstop' { return '请先安装并核对 BepInEx、Nebula 和相关依赖。' }
         default { return '请按 docs\self-host-game.md 核对目录、权限、游戏版本和当前任务。' }
@@ -58,6 +59,7 @@ if ($op -eq '1' -and $plan.action -ceq 'preview-install') {
     Write-Host '将增加服务端 Bridge、配置文件及 Configs\path.txt。在私有目录保存 Host 脚本、审计和存档目录联接。'
     if ($plan.createKey) { Write-Host '将为本服新建独立的 Bridge 密钥。' }
     Write-Host '将为当前用户创建按需任务。存档名 _lastexit_，目标 UPS' $plan.targetUps
+    Write-Host '将绑定当前存档库。恢复未完成时，直接运行游戏任务也会被拦截。'
     Write-Host '不会启动游戏、改动存档、开放端口或设置开机启动。'
     $word='INSTALL'
 } elseif ($op -eq '2' -and $plan.action -ceq 'preview-rollback') {

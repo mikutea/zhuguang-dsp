@@ -14,7 +14,26 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'path-policy.ps1')
 $homeDir = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 if ($SettingsPath -ine (Join-Path $homeDir 'game-startup\settings.json')) { throw 'Unexpected settings file.' }
-Assert-DysonPath (Join-Path $homeDir 'installed.json') File
+$installed = Read-DysonJson (Join-Path $homeDir 'installed.json') 4096
+$plan = Read-DysonJson (Join-Path $homeDir 'plan.json') 4096
+if ($installed.schema -ne 1 -or $installed.id -cne $plan.id -or $installed.identity -cne $plan.identity -or
+    $installed.dataDir -isnot [string] -or $installed.dataDir -ine $plan.dataDir -or
+    $installed.configFile -isnot [string] -or $installed.configFile -ine $plan.configFile -or
+    [IO.Path]::GetFileName($installed.configFile) -cne $installed.configFile) {
+    throw 'Invalid installed vault binding.'
+}
+# Keep the game task arguments unchanged. The protected installation record
+# pins the data directory even when the task is called without a running panel.
+function Assert-CurrentVault {
+    $file = [IO.Path]::Combine([IO.Path]::GetDirectoryName($homeDir),$installed.configFile)
+    $cfg = Read-DysonJson $file 262144
+    if ($cfg.mode -cne 'windows' -or $cfg.dataDir -isnot [string] -or $cfg.dataDir -ine $installed.dataDir -or
+        $cfg.game.root -ine $GameRoot -or $cfg.game.saveDirectory -ine $SaveDirectory -or $cfg.game.logFile -ine $LogFile) {
+        throw 'The managed vault or game binding changed. Verify the original private configuration.'
+    }
+    Assert-DysonVaultClear $installed.dataDir
+}
+Assert-CurrentVault
 Assert-DysonPath (Join-Path $homeDir 'save-restore\active') New
 $settings = Read-DysonJson $SettingsPath 4096
 if (($settings.PSObject.Properties.Name | Sort-Object) -join ',' -cne 'saveName,schema,targetUps' -or
@@ -40,6 +59,7 @@ $info.WorkingDirectory = $GameRoot
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
 $info.Arguments = '"-batchmode" "-nographics" "-nebula-server" "-ups" "{0}" "-logFile" "{1}" "-load" "_lastexit_"' -f $settings.targetUps,$LogFile
+Assert-CurrentVault
 $process = [Diagnostics.Process]::Start($info)
 if (!$process) { throw 'The server did not return a process handle.' }
 try {
