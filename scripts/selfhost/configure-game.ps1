@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory,ParameterSetName='Install')][string]$BridgeDll,
     [Parameter(Mandatory,ParameterSetName='Install')][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$BridgeSha256,
     [Parameter(ParameterSetName='Install')][ValidateRange(10,240)][int]$TargetUps = 60,
+    [Parameter(ParameterSetName='Install')][string]$OptionsPath,
+    [Parameter(ParameterSetName='Install')][string]$OptionsSha256,
     [Parameter(Mandatory,ParameterSetName='Retire')][switch]$Rollback,
     [switch]$Apply
 )
@@ -18,14 +20,58 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess) 
 . (Join-Path $PSScriptRoot 'bridge-files.ps1')
 . (Join-Path $PSScriptRoot 'game-task.ps1')
 
-function Write-DysonNew([string]$File, [string]$Text) {
+function Write-DysonNewBytes([string]$File, [byte[]]$Bytes) {
     Assert-DysonPath $File New
     $stream = [IO.File]::Open($File,'CreateNew','Write','None')
     try {
-        $bytes = [Text.Encoding]::UTF8.GetBytes($Text)
-        $stream.Write($bytes,0,$bytes.Length)
+        $stream.Write($Bytes,0,$Bytes.Length)
         $stream.Flush($true)
     } finally { $stream.Dispose() }
+}
+
+function Write-DysonNew([string]$File, [string]$Text) {
+    Write-DysonNewBytes $File ([Text.Encoding]::UTF8.GetBytes($Text))
+}
+
+function Read-DysonOptions([string]$File) {
+    # Validate and hash the same bounded snapshot that will be written. Never
+    # look for siblings, read the personal Documents folder or follow XML URIs.
+    try {
+        if ([IO.Path]::GetFileName($File) -ine 'options.xml') { throw 'Name' }
+        Assert-DysonSeparate @($File,$game.saveDirectory,$hostRoot,$game.bridgeDirectory,$private,
+            $config.dataDir,$config.backupDir,$config.packagesDir,[IO.Path]::GetDirectoryName($game.logFile))
+        Assert-DysonPath $File File
+        $stream = [IO.File]::Open($File,'Open','Read','Read')
+        try {
+            Assert-DysonPath $File File
+            if ($stream.Length -lt 1 -or $stream.Length -gt 65536) { throw 'Size' }
+            $bytes = [byte[]]::new([int]$stream.Length)
+            if ($stream.Read($bytes,0,$bytes.Length) -ne $bytes.Length) { throw 'Short read' }
+        } finally { $stream.Dispose() }
+
+        $settings = [Xml.XmlReaderSettings]::new()
+        $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+        $settings.XmlResolver = $null
+        $settings.MaxCharactersInDocument = 65536
+        $settings.CloseInput = $true
+        $xml = [Xml.XmlDocument]::new()
+        $xml.XmlResolver = $null
+        $reader = [Xml.XmlReader]::Create([IO.MemoryStream]::new($bytes,$false),$settings)
+        try { $xml.Load($reader) } finally { $reader.Dispose() }
+        # VersionNumber identifies the settings format, not the game build.
+        $shape = '/Options[count(*)=6 and Video and Audio and Gameplay and Control and Miscellaneous ' +
+            'and CurrentVersion[count(*)=1 and VersionNumber[not(*) and .="6"]]]'
+        if (!$xml.SelectSingleNode($shape) -or
+            $xml.SelectSingleNode('//processing-instruction() | //*[namespace-uri()!=""] | /Options/text()[normalize-space()] | /Options/CurrentVersion/text()[normalize-space()]')) {
+            throw 'Unsupported settings structure'
+        }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { $digest = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() }
+        finally { $sha.Dispose() }
+        return [pscustomobject]@{ bytes=$bytes; sha256=$digest }
+    } catch {
+        throw 'Invalid options.xml. Select an ordinary local file in settings format 6, at most 64 KiB, without links or DTD.'
+    }
 }
 
 function Get-DysonHash([string]$Text) {
@@ -161,6 +207,20 @@ if ($Rollback) {
 
 if ($task) { throw 'Task already exists. Use the read-only host check for an existing installation.' }
 Assert-DysonPath $hostRoot New
+$copyOptions = $PSBoundParameters.ContainsKey('OptionsPath')
+$hasDigest = $PSBoundParameters.ContainsKey('OptionsSha256')
+if (($hasDigest -and (!$copyOptions -or $OptionsSha256 -cnotmatch '\A[0-9A-Fa-f]{64}\z')) -or
+    ($copyOptions -and $Apply -and !$hasDigest)) {
+    throw 'Use -OptionsPath for preview and supply its -OptionsSha256 with -Apply.'
+}
+if ($copyOptions) {
+    $optionsTarget = Join-Path $docGame 'options.xml'
+    Assert-DysonPath $optionsTarget New
+    $seed = Read-DysonOptions $OptionsPath
+    if ($hasDigest -and $seed.sha256 -ine $OptionsSha256) {
+        throw 'The options.xml SHA-256 does not match the preview. Review the file again.'
+    }
+}
 Assert-DysonPath (Join-Path $game.root 'DSPGAME.exe') File
 Assert-DysonLoader $game.root
 Assert-DysonPath (Join-Path $game.root 'BepInEx\config') Directory
@@ -195,13 +255,19 @@ $plan = [ordered]@{
     targetUps = $TargetUps
     createKey = $newKey
 }
+if ($copyOptions) { $plan.optionsSha256 = $seed.sha256 }
 if (!$Apply) {
-    return [pscustomobject]@{
+    $preview = [ordered]@{
         action='preview-install'; task=$spec.name; account='current interactive user'; trigger='on demand'
         targetUps=$TargetUps; save='_lastexit_'; bridge=$plan.hashes.dll; createKey=$newKey
         addFiles='Bridge plugin, Bridge config, Configs\path.txt and private Host files'
         link='Host\documents\Dyson Sphere Program\Save to game.saveDirectory'; startsGame=$false
     }
+    if ($copyOptions) {
+        $preview.optionsSha256 = $seed.sha256
+        $preview.optionsBytes = $seed.bytes.Length
+    }
+    return [pscustomobject]$preview
 }
 
 Assert-DysonSteam
@@ -224,6 +290,12 @@ try {
         Assert-DysonFileDigest $target (Get-DysonFileHash $source)
     }
     Write-DysonNew (Join-Path $hostRoot 'game-startup\settings.json') $startup
+    if ($copyOptions) {
+        # This becomes game-owned, mutable data. Retain it on rollback.
+        Write-DysonNewBytes $optionsTarget $seed.bytes
+        Assert-DysonFileDigest $optionsTarget $seed.sha256
+        Write-DysonEvent 'options-copied'
+    }
     $null = New-Item -ItemType Junction -Path $alias -Target $game.saveDirectory -ErrorAction Stop
     Assert-DysonSaveLink $alias $game.saveDirectory
     Write-DysonEvent 'host-prepared'

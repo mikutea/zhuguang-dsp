@@ -40,9 +40,10 @@ import {
   sideFor
 } from './inventory.js'
 import { checkLoaderChange, prepareLoader } from './loader.js'
+import { starterSides } from './starter.js'
 
 export type { AddonOptions } from './files.js'
-export const addonActionSchema = z.discriminatedUnion('type', [
+const singleAction = z.discriminatedUnion('type', [
   z.object({ type: z.enum(['enable', 'disable', 'remove']), id: packageId }).strict(),
   z.object({ type: z.literal('install'), id: packageId, version, sha256: checksum.optional() }).strict(),
   z.strictObject({
@@ -59,6 +60,14 @@ export const addonActionSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('restore'), id: z.string().uuid() }).strict(),
   z.object({ type: z.literal('config'), file: configName, revision: checksum, changes: edits }).strict(),
   z.object({ type: z.literal('profile') }).strict()
+])
+export const addonActionSchema = z.union([
+  singleAction,
+  z.strictObject({
+    type: z.literal('side'),
+    side: z.literal('both'),
+    starter: z.array(z.strictObject({ id: packageId, version })).min(1).max(5)
+  })
 ])
 
 /** Never include paths, raw metadata or parser input in the API or queue. */
@@ -295,12 +304,16 @@ export class Addons {
           }
         }
       }
-      if (this.writing || revision !== this.revision) {
-        profile = direct = null
-        directIssue = null
-        issues.unshift('模组清单正在变更，请完成后重新核对。')
+      const targets = await starterSides(this.opts, mods, state)
+      const snapshot: AddonSnapshot = {
+        mods, issues, configs, offers, profile, direct, directIssue, changes: publicHistory(state)
       }
-      return { mods, issues, configs, offers, profile, direct, directIssue, changes: publicHistory(state) }
+      if (this.writing || revision !== this.revision) {
+        snapshot.profile = snapshot.direct = null
+        snapshot.directIssue = null
+        issues.unshift('模组清单正在变更，请完成后重新核对。')
+      } else if (targets.length) snapshot.starterSides = targets
+      return snapshot
     })
   }
 
@@ -344,6 +357,16 @@ export class Addons {
         ])
     }
     const mods = await inventory(this.opts, state)
+    if (action.type === 'side' && 'starter' in action) {
+      const targets = await starterSides(this.opts, mods, state)
+      if (targets.length !== action.starter.length || targets.some(({ id, version }, i) =>
+        action.starter[i].id !== id || action.starter[i].version !== version
+      )) fail('基础模组、来源或适用端已变化，本次未修改任何项目。请刷新后重新确认。')
+      // One queue entry and one atomic history write. A failure cannot apply a prefix of the list.
+      for (const { id, version } of targets) sideFor(id, version, 'both', state)
+      const names = targets.map(t => t.id + ' ' + t.version).join('、')
+      return () => this.history.note(state, 'Starter', '已设为双端安装（' + targets.length + ' 项） · ' + names)
+    }
     if (action.type === 'profile') {
       const issues = this.profileIssues(mods)
       if (issues.length) fail(issues[0]!)

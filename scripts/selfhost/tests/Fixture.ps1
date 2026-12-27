@@ -69,6 +69,76 @@ function Assert-SpecRefused([scriptblock]$Operation, [string]$Expected) {
     }
     throw "Expected refusal: $Expected"
 }
+function Invoke-SpecOptions($Root,$Installer,$Front,$Install,$Answers) {
+    # Second home and inert game, independent of the ordinary install below.
+    $folder = Join-Path $Root 'options home'
+    $inputDir = Join-Path $Root 'known working fixture'
+    foreach ($dir in $folder,$inputDir) { [void][IO.Directory]::CreateDirectory($dir) }
+    $source = Join-Path $inputDir 'options.xml'
+    $other = Join-Path $inputDir 'unrelated.txt'
+    $hostDir = Join-Path $folder 'Host'
+    $target = Join-Path $hostDir 'documents\Dyson Sphere Program\options.xml'
+    $cfg = [IO.File]::ReadAllText($Install.ConfigPath) | ConvertFrom-Json
+    $gameCopy = Join-Path $Root 'options game'
+    Copy-Item -LiteralPath $cfg.game.root -Destination $gameCopy -Recurse
+    $cfg.game.root = $gameCopy
+    $cfg.game.bridgeSecretFile = Join-Path $folder 'Private\bridge.key'
+    $opts = $Install.Clone()
+    $opts.ConfigPath = Join-Path $folder 'control.config.json'
+    [IO.File]::WriteAllText($opts.ConfigPath,($cfg | ConvertTo-Json -Depth 8))
+    $valid = '<Options><CurrentVersion><VersionNumber>6</VersionNumber></CurrentVersion>' +
+        '<Video><Test>fixture-only-value</Test></Video><Audio/><Gameplay/><Control/><Miscellaneous/></Options>'
+    [IO.File]::WriteAllText($other,$valid)
+    foreach ($bad in @($other,'options.xml',(Join-Path $cfg.game.saveDirectory 'options.xml'))) {
+        Assert-SpecRefused { & $Installer @opts -OptionsPath $bad } 'Invalid options.xml'
+    }
+    foreach ($text in @('',('x' * 65537),'<Options>',('<!DOCTYPE Options SYSTEM "unread.dtd">' + $valid),
+        ('<!DOCTYPE Options [<!ENTITY item "invalid">]>' + $valid),$valid.Replace('>6<','>5<'),
+        $valid.Replace('Audio','Video'),$valid.Replace('<Options>','<Options xmlns="urn:fixture">'),
+        $valid.Replace('<Options>','<Options><Extra/>'),$valid.Replace('VersionNumber','Other'))) {
+        [IO.File]::WriteAllText($source,$text)
+        Assert-SpecRefused { & $Installer @opts -OptionsPath $source } 'Invalid options.xml'
+    }
+    [IO.File]::WriteAllText($source,$valid,[Text.UTF8Encoding]::new($true))
+    $link = Join-Path $Root 'options link'
+    $null = New-Item -ItemType Junction -Path $link -Target $inputDir
+    Assert-SpecRefused { & $Installer @opts -OptionsPath (Join-Path $link 'options.xml') } 'Invalid options.xml'
+    [IO.Directory]::Delete($link,$false)
+    $hard = Join-Path $inputDir 'hardlink'
+    $null = New-Item -ItemType HardLink -Path $hard -Target $source
+    Assert-SpecRefused { & $Installer @opts -OptionsPath $source } 'Invalid options.xml'
+    [IO.File]::Delete($hard)
+    $plan = & $Installer @opts -OptionsPath $source
+    $hash = Get-DysonFileHash $source
+    $json = $plan | ConvertTo-Json -Compress
+    if ($plan.optionsSha256 -cne $hash -or $plan.optionsBytes -ne [IO.FileInfo]::new($source).Length -or
+        $json -match 'known working fixture|fixture-only-value') { throw 'Bad options preview or disclosure.' }
+    Assert-SpecRefused { & $Installer @opts -Apply -OptionsPath $source } 'OptionsSha256'
+    Assert-SpecRefused { & $Installer @opts -OptionsSha256 $hash } 'OptionsPath'
+    [IO.File]::WriteAllText($source,$valid)
+    Assert-SpecRefused { & $Installer @opts -OptionsPath $source -OptionsSha256 $hash -Apply } 'does not match'
+    [IO.File]::WriteAllText($source,$valid,[Text.UTF8Encoding]::new($true))
+    foreach ($answer in @('3',$source,'')) { $Answers.Enqueue($answer) }
+    & $Front -ConfigPath $opts.ConfigPath -Root $Root
+    if ($Answers.Count -or $global:queued -or (Test-Path -LiteralPath $hostDir) -or
+        (Test-Path -LiteralPath $cfg.game.bridgeSecretFile)) { throw 'Options preflight wrote data.' }
+    foreach ($answer in @('3',('"' + $source + '"'),'INSTALL')) { $Answers.Enqueue($answer) }
+    & $Front -ConfigPath $opts.ConfigPath -Root $Root
+    if ($Answers.Count -or !$global:queued -or $global:ran -or (Get-DysonFileHash $target) -cne $hash -or
+        (Get-DysonFileHash $source) -cne $hash -or (Test-Path -LiteralPath (Join-Path (Split-Path $target) 'unrelated.txt'))) {
+        throw 'Options were not imported as one unchanged file.'
+    }
+    foreach ($file in 'plan.json','installed.json') {
+        $record = [IO.File]::ReadAllText((Join-Path $hostDir $file))
+        if ($record -match 'known working fixture|fixture-only-value' -or
+            ($record | ConvertFrom-Json).optionsSha256 -cne $hash) { throw 'Unsafe options record.' }
+    }
+    [IO.File]::WriteAllText($target,'game-updated')
+    $null = & $Installer -ConfigPath $opts.ConfigPath -Rollback -Apply
+    Assert-SpecRefused { & $Installer @opts -OptionsPath $source -OptionsSha256 $hash -Apply } 'already exists'
+    if ($global:queued -or [IO.File]::ReadAllText($target) -cne 'game-updated') { throw 'Existing options were replaced.' }
+    Write-Output 'Verified options preview, strict XML, local paths, consent, byte pinning and retention.'
+}
 function Invoke-SpecChecks {
     $root = $env:DYSON_SPEC_ROOT
     $configFile = Join-Path $env:DYSON_SPEC_HOME 'control.config.json'
@@ -98,6 +168,7 @@ function Invoke-SpecChecks {
     if ($answers.Count -or $global:queued -or (Test-Path -LiteralPath $hostRoot) -or (Test-Path -LiteralPath $game.bridgeSecretFile)) {
         throw 'The cancelled desktop preview left changes.'
     }
+    Invoke-SpecOptions $root $installer $front $params $answers
     $global:steam = $false
     Assert-SpecRefused { & $installer @params -Apply } 'Sign into Steam'
     $global:steam = $true
@@ -139,6 +210,7 @@ function Invoke-SpecChecks {
     [IO.File]::Move($guard,"$guard.held")
     $setup = & $installer @params -Apply
     if ($setup.action -ne 'installed' -or $global:ran -or !$global:queued -or
+        (Test-Path -LiteralPath (Join-Path $hostRoot 'documents\Dyson Sphere Program\options.xml')) -or
         [IO.FileInfo]::new($game.bridgeSecretFile).Length -ne 64) { throw 'Invalid install state.' }
     Assert-SpecRefused { & $installer @params -Apply } 'Task already exists'
     $sample = (& (Join-Path $root 'scripts\probe.ps1') | ConvertFrom-Json)
