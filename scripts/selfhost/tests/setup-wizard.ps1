@@ -204,7 +204,6 @@ try {
     $null=[IO.Directory]::CreateDirectory($race.Base)
     Assert-SetupRefused { Start-ZgWork $runtime $race Apply $secure } 'directory appeared after preview'
     Assert-SetupTest ([IO.Directory]::GetFileSystemEntries($race.Base).Length -eq 0) 'race did not write'
-    Write-Output 'PASS setup-wizard: local, LAN, HTTPS, quoting, preview, apply, static doctor, conflicts, no launch or secret output'
 } finally {
     if ($ui) { $ui.Password.Clear(); $ui.Again.Clear(); $ui.Window.Close() }
     $secure.Dispose()
@@ -219,3 +218,8 @@ try {
     }
     [IO.Directory]::Delete($target,$true)
 }
+
+# Confirm-SetupReport asserts the last child was blocked (exit 2). Report this
+# script's own result only after all assertions and fixture cleanup succeed.
+Write-Output 'PASS setup-wizard: local, LAN, HTTPS, quoting, preview, apply, static doctor, conflicts, no launch or secret output'
+exit 0
