@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Headers;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,17 +14,14 @@ internal sealed class FeedUnavailable(string message) : LauncherError(message);
 
 internal sealed record Invite(Uri Origin, byte[] PublicKey, string Token)
 {
-    internal static string TrustedOrigin => typeof(Invite).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .Single(a => a.Key == "Origin").Value!;
+    internal static string TrustedOrigin => SiteBinding.Current.Origin;
 
     // Also used by the self-hosted entry plug-in. Hash the exact canonical
     // HTTPS origin including a non-default port, never the invitation itself.
     internal static string SiteFolder(string local, string origin)
     {
-        if (string.IsNullOrEmpty(local) || !Path.IsPathFullyQualified(local)
-            || !Uri.TryCreate(origin, UriKind.Absolute, out var site)
-            || site.GetLeftPart(UriPartial.Authority) != origin) throw new InvalidDataException();
-        _ = JoinDefaults.Server(site);
+        if (string.IsNullOrEmpty(local) || !Path.IsPathFullyQualified(local)) throw new InvalidDataException();
+        _ = SiteBinding.ValidateOrigin(origin);
         var id = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(origin)))[..24];
         var folder = Path.Join(local, "ZhuguangLauncher", "sites", id);
         for (var part = new DirectoryInfo(folder); part != null; part = part.Parent)
@@ -47,26 +43,38 @@ internal sealed record Invite(Uri Origin, byte[] PublicKey, string Token)
         if (Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_') != value) throw new FormatException();
         return bytes;
     }
+    // Only the public identity can be recovered before selecting a site.
+    // No token leaves this class unless Parse has checked the active binding.
+    internal static SiteBinding SavedPublisher(string input)
+    {
+        var invite = DecodeInvitation(input);
+        return new(invite.Origin.GetLeftPart(UriPartial.Authority), SiteBinding.Fingerprint(invite.PublicKey));
+    }
+
     internal static Invite Parse(string input)
+    {
+        var invite = DecodeInvitation(input);
+        if (invite.Origin.GetLeftPart(UriPartial.Authority) != TrustedOrigin)
+            throw new LauncherError("邀请口令不属于此启动器，请核对房主站点。");
+        // Only the fixture projects have an unpinned .invalid origin.
+        if (AppUpdates.PinnedKey.Length > 0 || !invite.Origin.Host.EndsWith(".invalid", StringComparison.Ordinal))
+            CheckPublisher(invite.PublicKey, AppUpdates.PinnedKey);
+        return invite;
+    }
+
+    private static Invite DecodeInvitation(string input)
     {
         try
         {
             var parts = input.Trim().Split('.');
             if (input.Length > 2048 || parts.Length != 4 || parts[0] != "ZG1" || Decode(parts[3]).Length != 32) throw new FormatException();
             var origin = Encoding.UTF8.GetString(Decode(parts[1]));
-            if (origin != TrustedOrigin || !origin.StartsWith("https://", StringComparison.Ordinal)
-                || !Uri.TryCreate(origin, UriKind.Absolute, out var site) || site.GetLeftPart(UriPartial.Authority) != origin
-                || !string.IsNullOrEmpty(site.UserInfo)) throw new FormatException();
+            var site = SiteBinding.ValidateOrigin(origin);
             byte[] publicKey = Decode(parts[2]);
-            // Unpinned builds are limited to reserved, non-routable test origins.
-            if (AppUpdates.PinnedKey.Length > 0 || !site.Host.EndsWith(".invalid", StringComparison.Ordinal))
-                CheckPublisher(publicKey, AppUpdates.PinnedKey);
-            using var key = ECDsa.Create();
-            key.ImportSubjectPublicKeyInfo(publicKey, out int read);
-            if (read != publicKey.Length || key.ExportParameters(false).Curve.Oid.Value != ECCurve.NamedCurves.nistP256.Oid.Value) throw new FormatException();
+            SiteBinding.ValidateKey(publicKey);
             return new Invite(site, publicKey, parts[3]);
         }
-        catch (Exception e) when (e is CryptographicException or FormatException or ArgumentException)
+        catch (Exception e) when (e is CryptographicException or FormatException or ArgumentException or InvalidDataException)
         {
             throw new LauncherError("邀请口令不完整或不属于此启动器，请重新复制房主发来的口令。");
         }
@@ -232,7 +240,7 @@ internal sealed partial class Feed
 
     // Stored offers remain proof of the publisher for already installed versions.
     // A newly downloaded offer must also have a current, short validity window.
-    internal static LauncherRelease VerifyRelease(ReleaseProof proof, string pin, long? now)
+    internal static LauncherRelease VerifyRelease(ReleaseProof proof, string pin, long? now, string? expectedOrigin = null)
     {
         var publicKey = Convert.FromBase64String(proof.PublicKey);
         Invite.CheckPublisher(publicKey, pin);
@@ -244,7 +252,7 @@ internal sealed partial class Feed
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
             throw new LauncherError("启动器更新签名校验失败。");
         var r = JsonSerializer.Deserialize<LauncherRelease>(raw, Strict) ?? throw new InvalidDataException();
-        if (r.Schema != 1 || r.Kind != "zhuguang-launcher-win-x64" || r.Origin != Invite.TrustedOrigin ||
+        if (r.Schema != 1 || r.Kind != "zhuguang-launcher-win-x64" || r.Origin != (expectedOrigin ?? Invite.TrustedOrigin) ||
             !Version.TryParse(r.Version, out var version) || version.Build < 0 || version.Revision != -1 ||
             version.ToString(3) != r.Version || version.Major > 65534 || version.Minor > 65534 || version.Build > 65534 ||
             r.Size is < 1 or > 192L * 1024 * 1024 || !Regex.IsMatch(r.Sha256 ?? "", @"\A[a-f0-9]{64}\z") ||

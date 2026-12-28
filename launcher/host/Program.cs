@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Web.WebView2.Core;
@@ -63,14 +62,12 @@ internal static class Program
             // Multiple sites share one Steam installation and the launcher mutex,
             // but never credentials, active profiles, WebView data or updates.
             var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var root = Invite.SiteFolder(local, Invite.TrustedOrigin);
-            Directory.CreateDirectory(root);
-            _ = Invite.SiteFolder(local, Invite.TrustedOrigin);
+            var (root, mayOpenCache) = SiteBinding.Initialize(local, Environment.ProcessPath!, child);
             var game = new SteamGame(root);
             var pin = AppUpdates.PinnedKey;
             var updates = new AppUpdates(root, pin, game.Running);
             var fallback = false;
-            if (!child && pin.Length == 64)
+            if (!child && mayOpenCache && pin.Length == 64)
             {
                 // Check the locally cached update and then its immediate predecessor.
                 for (int i = 0; i < 2; ++i)
@@ -106,6 +103,10 @@ internal static class Program
                 fallback = true;
                 updates = new AppUpdates(root, pin, game.Running);
             }
+        }
+        catch (LauncherError error)
+        {
+            if (!child) MessageBox.Show(error.Message, "逐光启动器");
         }
         catch
         {

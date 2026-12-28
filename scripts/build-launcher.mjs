@@ -1,4 +1,5 @@
-// Private operator CLI. Only the public SPKI fingerprint is passed to MSBuild.
+// Author template builds never read operator settings. For pinned builds only
+// the site origin and public SPKI fingerprint are passed to MSBuild.
 // The key commands use Node built-ins and never load server or build dependencies.
 import { spawnSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync } from 'node:crypto'
@@ -11,11 +12,15 @@ const repo = resolve(import.meta.dirname, '..')
 const MiB = 1024 ** 2
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const usage = [
+  'node --import tsx scripts/build-launcher.mjs generic --version <x.y.z> --bepinex <zip> --out <new-dir> [--offline]',
   'node scripts/build-launcher.mjs keygen <private-dir>/signing.key',
   'node scripts/build-launcher.mjs fingerprint <private-dir>/signing.key',
+  'node scripts/build-launcher.mjs public-key <private-dir>/signing.key',
   'node --import tsx scripts/build-launcher.mjs check --config <json> [--rules <json>]',
+  'node --import tsx scripts/build-launcher.mjs stage --config <json> --manifest <zhuguang-stable.json> --site <Site.zip> --key-dir <private-dir> --pin <sha256> --out <new-dir> [--rules <json>]',
+  '  Separate machine: replace --key-dir <private-dir> with --public-key <public-spki>.',
   'node --import tsx scripts/build-launcher.mjs build --config <json> --version <x.y.z> --pin <sha256> --out <new-dir> [--rules <json>] [--bepinex <zip>] [--offline]',
-  'node --import tsx scripts/build-launcher.mjs verify --config <json> --out <built-dir> --pin <sha256> [--rules <json>]'
+  'node --import tsx scripts/build-launcher.mjs verify --config <json> --out <built-dir> --pin <sha256> [--rules <json>] [same --manifest, --site and public key options as stage]'
 ].join('\n')
 
 class BuildError extends Error {}
@@ -48,7 +53,44 @@ async function signingKey(command, file) {
   const key = createPrivateKey({ key: await readFile(path), format: 'der', type: 'pkcs8' })
   requireThat(key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1',
     '签名私钥必须为 P-256 PKCS#8 DER。')
-  return hash(createPublicKey(key).export({ format: 'der', type: 'spki' }))
+  const spki = createPublicKey(key).export({ format: 'der', type: 'spki' })
+  return command === 'public-key' ? spki.toString('base64url') : hash(spki)
+}
+
+// Keep the operator's key in the built-ins-only process, including for local
+// staging. The process preparing catalog files receives only a public SPKI.
+function publisher(options) {
+  const folder = options['key-dir']
+  let spki = options['public-key']
+  requireThat(!!folder !== !!spki, '请指定本站签名目录或单独提供分发公钥，两者选一。')
+  if (folder) {
+    const child = spawnSync(process.execPath, [import.meta.filename, 'public-key', join(folder, 'signing.key')], {
+      windowsHide: true, shell: false, encoding: 'utf8', timeout: 15000
+    })
+    requireThat(!child.error && child.status === 0, '无法读取本站分发公钥，请核对签名目录和权限。')
+    spki = child.stdout.trim()
+  }
+  requireThat(spki.length <= 256 && hash(Buffer.from(spki, 'base64url')) === options.pin,
+    '本站公钥与指定指纹不一致。')
+  return spki
+}
+
+async function signedSite(options, origin, read) {
+  const { maxEnvelope, verifyStable, verifyAsset } = await import('../server/upgrades/stable.ts')
+  const { bindSiteArchive } = await import('../server/siteArchive.ts')
+  requireThat(options.manifest && options.site, '请提供已签名的稳定版清单和同版 Site 通用 ZIP。')
+  let release, bytes
+  try {
+    release = verifyStable(await read(resolve(options.manifest), maxEnvelope))
+    const asset = release.assets.site
+    if (basename(options.site) !== asset.name) throw Error()
+    bytes = await read(resolve(options.site), asset.size)
+    verifyAsset(asset, bytes)
+  } catch {
+    throw new BuildError('发布清单签名、版本或 Site 通用 ZIP 未通过校验。请保留原始文件名并核对来源。')
+  }
+  const identity = { origin, publicKey: publisher(options) }
+  return { version: release.version, archive: await bindSiteArchive(bytes, identity, release.version) }
 }
 
 function run(program, args, env = {}) {
@@ -124,79 +166,129 @@ async function publish(inputs, options, dist, zip) {
     '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
     '-p:EnableCompressionInSingleFile=true', '-p:IncludeSourceRevisionInInformationalVersion=false',
     '-p:DebugType=none', '-p:DebugSymbols=false',
-    '-p:Version=' + options.version, '-p:TrustedOrigin=' + inputs.origin, '-p:UpdateKeySHA256=' + options.pin,
+    '-p:Version=' + options.version, '-p:TrustedOrigin=' + (inputs?.origin ?? ''), '-p:UpdateKeySHA256=' + (options.pin ?? ''),
     '-p:LauncherDist=' + dist, '--artifacts-path', join(dist, 'artifacts'), '-o', output, ...extra])
   const exe = join(output, 'Zhuguang.exe')
   inspectExe(exe, options.version)
   const info = await lstat(exe)
   requireThat(info.isFile() && info.size > 0 && info.size <= 256 * MiB, '单文件程序超过启动器更新限制。')
-  return zip({ 'Zhuguang.exe': await readFile(exe), ...await notices(dist) })
+  const image = await readFile(exe)
+  const files = { 'Zhuguang.exe': image, ...await notices(dist) }
+  if (!inputs) {
+    const { siteTemplate } = await import('../server/siteArchive.ts')
+    files['site-template.json'] = siteTemplate(image, options.version)
+  }
+  return zip(files)
 }
 
-async function main([command, ...args]) {
-  if (!command || command === '--help') return console.log(usage)
-  if (command === 'keygen' || command === 'fingerprint') {
-    requireThat(args.length === 1, usage)
-    return console.log(await signingKey(command, args[0]))
-  }
-  requireThat(['build', 'verify', 'check'].includes(command), usage)
+async function build(command, args, scratch) {
   const string = { type: 'string' }
+  const publishOptions = { version: string, bepinex: string, offline: { type: 'boolean' } }
+  const { read, stat, parseJSON, version: releaseVersion } = await import('../server/addons/files.ts')
+  const { zip, unzip } = await import('../server/addons/archive.ts')
+  if (command === 'generic') {
+    const { values } = parseArgs({ args, options: { out: string, ...publishOptions } })
+    requireThat(values.out && values.bepinex && releaseVersion.safeParse(values.version).success &&
+      values.version.split('.').every(n => Number(n) <= 65534), usage)
+    const out = await privateDestination(values.out)
+    requireThat(!await stat(out), '输出目录已存在，请使用新目录。')
+    const { inspectSiteArchive } = await import('../server/siteArchive.ts')
+    const archive = await publish(null, values, join(scratch, 'dist'), zip)
+    await inspectSiteArchive(archive, values.version)
+    const name = 'Zhuguang-Site-' + values.version + '-win-x64.zip'
+    await mkdir(out, { mode: 0o700 })
+    await writeFile(join(out, name), archive, { flag: 'wx', mode: 0o600 })
+    console.log(name + ' SHA-256 ' + hash(archive))
+    return
+  }
+  const siteOptions = { manifest: string, site: string, 'public-key': string, 'key-dir': string }
   const { values } = parseArgs({ args, options: {
     config: string, rules: string,
     ...command !== 'check' && { out: string, pin: string },
-    ...command === 'build' && { version: string, bepinex: string, offline: { type: 'boolean' } }
+    ...['stage', 'verify'].includes(command) && siteOptions,
+    ...command === 'build' && publishOptions
   } })
   requireThat(values.config && (command === 'check' || (values.out && /^[a-f0-9]{64}$/.test(values.pin))) &&
     (command !== 'build' || values.version), usage)
   const { prepare, releaseFiles, verifyFeed, writeRelease } = await import('../launcher/catalog/prepare.mjs')
-  const { read, stat } = await import('../server/addons/files.ts')
-  const { zip, unzip } = await import('../server/addons/archive.ts')
   const out = command !== 'check' && await privateDestination(values.out)
-  if (command === 'build') requireThat(!await stat(out), '输出目录已存在，请使用新目录。')
+  const writes = command === 'build' || command === 'stage'
+  if (writes) requireThat(!await stat(out), '输出目录已存在，请使用新目录。')
+  if (command === 'stage') {
+    const { dataDir } = parseJSON(await read(values.config, MiB))
+    if (dataDir != null) {
+      const base = resolve(dirname(resolve(values.config)), dataDir)
+      requireThat(!await stat(join(base, 'launcher-release')) && !await stat(join(base, 'launcher-access', 'invites.sqlite')),
+        '此站点已有发行目录或邀请库。请使用控制台的系统更新，保留原签名身份。')
+    }
+    requireThat(!out.split(sep).some(name => /^launcher-(release|access)$/i.test(name)),
+      '请将首次发行暂存在独立目录，勿写入站点数据。')
+  }
   const inputs = await prepare(values.config, values.rules)
+  const template = command === 'stage' || Object.keys(siteOptions).some(key => key in values)
+    ? await signedSite(values, inputs.origin, read) : null
+  let version = values.version ?? '0.0.0'
+  let archive = Buffer.from('offline catalog check only')
+  if (command === 'stage') {
+    version = template.version
+    archive = template.archive
+  } else if (command === 'build') {
+    releaseFiles(inputs, version, archive) // Validate before invoking any build tool.
+    archive = await publish(inputs, values, join(scratch, 'dist'), zip)
+  } else if (command === 'verify') {
+    requireThat((await stat(out))?.isDirectory(), '暂存目录不存在。')
+    const record = JSON.parse(await read(join(out, 'build.json'), 4096))
+    const dir = join(out, 'launcher-release')
+    requireThat((await stat(dir))?.isDirectory(), '暂存发行目录不存在。')
+    archive = await read(join(dir, 'launcher.zip'), 192 * MiB)
+    requireThat(archive && record.sha256 === hash(archive) && record.pin === values.pin &&
+      record.origin === inputs.origin, '站点、签名公钥指纹或发行包与构建记录不匹配。')
+    version = record.version
+    requireThat((record.kind === 'site') === !!template && (!template ||
+      (version === template.version && template.archive.equals(archive))),
+    '请使用首次暂存时的签名清单、原始 Site ZIP 和本站公钥复验。')
+    const expected = releaseFiles(inputs, version, archive)
+    requireThat((await readdir(dir)).length === expected.size, '暂存目录内文件数量异常，不应含私钥。')
+    for (const [name, bytes] of expected)
+      requireThat(bytes.equals(await read(join(dir, name), bytes.length)), '暂存发行文件与配置或清单不一致。')
+  }
+  const files = releaseFiles(inputs, version, archive)
+  // The template path already authenticated the whole author archive and
+  // checked its version, image hash and complete member list before binding.
+  if (command !== 'check' && !template) {
+    const members = await unzip(archive, 272 * MiB)
+    const exe = members.get('Zhuguang.exe')
+    requireThat(exe?.length && exe.length <= 256 * MiB && members.size <= 100 &&
+      members.has('先读我.txt') && members.has('LICENSE.txt') &&
+      [...members.keys()].every(name => ['Zhuguang.exe', '先读我.txt', 'LICENSE.txt'].includes(name) ||
+        /^licenses\/[A-Za-z0-9_.-]+\.(?:txt|md)$/.test(name)), '玩家 ZIP 的成员或大小异常。')
+    const image = join(scratch, 'Zhuguang.exe')
+    await writeFile(image, exe, { flag: 'wx' })
+    inspectExe(image, version)
+  }
+  const packages = await verifyFeed(inputs, files, scratch)
+  console.log('已核对客户端分发与更新签名，共 ' + packages.length + ' 个客户端包。')
+  if (writes) {
+    await mkdir(out, { mode: 0o700 })
+    await writeRelease(out, files)
+    const record = { origin: inputs.origin, version, pin: values.pin, sha256: hash(archive),
+      ...template && { kind: 'site' } }
+    await writeFile(join(out, 'build.json'), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+    console.log('已生成不含私钥的 launcher-release 暂存目录。仅 launcher.zip 面向玩家。')
+  }
+  if (command !== 'check') console.log('launcher.zip SHA-256 ' + hash(archive))
+}
+
+async function main([command, ...args]) {
+  if (!command || command === '--help') return console.log(usage)
+  if (command === 'keygen' || command === 'fingerprint' || command === 'public-key') {
+    requireThat(args.length === 1, usage)
+    return console.log(await signingKey(command, args[0]))
+  }
+  requireThat(['build', 'stage', 'verify', 'check', 'generic'].includes(command), usage)
   const scratch = await mkdtemp(join(tmpdir(), 'zhuguang-build-'))
   try {
-    let version = values.version ?? '0.0.0'
-    let archive = Buffer.from('offline catalog check only')
-    if (command === 'build') {
-      releaseFiles(inputs, version, archive) // Validate before invoking any build tool.
-      archive = await publish(inputs, values, join(scratch, 'dist'), zip)
-    } else if (command === 'verify') {
-      requireThat((await stat(out))?.isDirectory(), '暂存目录不存在。')
-      const record = JSON.parse(await read(join(out, 'build.json'), 4096))
-      const dir = join(out, 'launcher-release')
-      requireThat((await stat(dir))?.isDirectory(), '暂存发行目录不存在。')
-      archive = await read(join(dir, 'launcher.zip'), 192 * MiB)
-      requireThat(archive && record.sha256 === hash(archive) && record.pin === values.pin &&
-        record.origin === inputs.origin, '站点、签名公钥指纹或发行包与构建记录不匹配。')
-      version = record.version
-      const expected = releaseFiles(inputs, version, archive)
-      requireThat((await readdir(dir)).length === expected.size, '暂存目录内文件数量异常，不应含私钥。')
-      for (const [name, bytes] of expected)
-        requireThat(bytes.equals(await read(join(dir, name), bytes.length)), '暂存发行文件与配置或清单不一致。')
-    }
-    const files = releaseFiles(inputs, version, archive)
-    if (command !== 'check') {
-      const members = await unzip(archive, 272 * MiB)
-      const exe = members.get('Zhuguang.exe')
-      requireThat(exe?.length && exe.length <= 256 * MiB && members.size <= 100 &&
-        members.has('先读我.txt') && members.has('LICENSE.txt') &&
-        [...members.keys()].every(name => ['Zhuguang.exe', '先读我.txt', 'LICENSE.txt'].includes(name) ||
-          /^licenses\/[A-Za-z0-9_.-]+\.(?:txt|md)$/.test(name)), '玩家 ZIP 的成员或大小异常。')
-      const image = join(scratch, 'Zhuguang.exe')
-      await writeFile(image, exe, { flag: 'wx' })
-      inspectExe(image, version)
-    }
-    const packages = await verifyFeed(inputs, files, scratch)
-    console.log('已核对客户端分发与更新签名，共 ' + packages.length + ' 个客户端包。')
-    if (command === 'build') {
-      await mkdir(out, { mode: 0o700 })
-      await writeRelease(out, files)
-      const record = { origin: inputs.origin, version, pin: values.pin, sha256: hash(archive) }
-      await writeFile(join(out, 'build.json'), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-      console.log('已生成不含私钥的 launcher-release 暂存目录。仅 launcher.zip 面向玩家。')
-    }
-    if (command !== 'check') console.log('launcher.zip SHA-256 ' + hash(archive))
+    await build(command, args, scratch)
   } finally {
     requireThat(dirname(scratch) === resolve(tmpdir()) && /^zhuguang-build-[a-z0-9]{6}$/i.test(basename(scratch)),
       '临时目录路径异常，请人工检查。')

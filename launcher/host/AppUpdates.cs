@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -11,8 +10,7 @@ namespace Zhuguang;
 internal sealed class AppUpdates(string root, string pin, Func<bool> running)
 {
     internal static readonly string VersionText = typeof(AppUpdates).Assembly.GetName().Version!.ToString(3);
-    internal static readonly string PinnedKey = typeof(AppUpdates).Assembly
-        .GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "UpdateKeySHA256")?.Value ?? "";
+    internal static string PinnedKey => SiteBinding.Current.Pin;
     internal sealed record Package(Guid Id, LauncherRelease Release);
     private sealed record Selection(Guid? Current = null, Guid? Previous = null, string? Rejected = null);
     private readonly string folder = Path.Join(root, "updates");
@@ -106,7 +104,7 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
             }
             stop.ThrowIfCancellationRequested();
             CheckIdle();
-            await Task.Run(() => PrepareExecutable(dir, release, true), stop).ConfigureAwait(false);
+            await Task.Run(() => PrepareExecutable(dir, release, pin, true), stop).ConfigureAwait(false);
             Feed.VerifyRelease(proof, pin, Now);
             CheckIdle();
             stop.ThrowIfCancellationRequested();
@@ -119,7 +117,7 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
 
     // Only ever materialize the one expected binary. ZIP paths and server
     // metadata never become a file name, a command line or a working directory.
-    private static void PrepareExecutable(string dir, LauncherRelease release, bool extract)
+    private static void PrepareExecutable(string dir, LauncherRelease release, string expectedPin, bool extract)
     {
         var zip = Path.Join(dir, "launcher.zip");
         var exe = Path.Join(dir, "Zhuguang.exe");
@@ -131,6 +129,16 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
         stream.Position = 0;
         using var archive = new ZipArchive(stream, ZipArchiveMode.Read);
         if (archive.Entries.Count is < 1 or > 100) throw new InvalidDataException();
+        var binding = archive.Entries.SingleOrDefault(e => e.FullName.Equals(SiteBinding.FileName, StringComparison.OrdinalIgnoreCase));
+        if (binding != null)
+        {
+            if (binding.FullName != SiteBinding.FileName) throw new InvalidDataException();
+            using var input = binding.Open();
+            if (SiteBinding.Read(input, binding.Length, release.Version) != new SiteBinding(release.Origin, expectedPin))
+                throw new LauncherError("安装包中的房主站点或公钥已变化，已保留当前版本。");
+        }
+        else if (SiteBinding.Generic)
+            throw new LauncherError("安装包缺少本站绑定，已保留当前版本。");
         var entry = archive.Entries.Single(e => e.FullName.Equals("Zhuguang.exe", StringComparison.OrdinalIgnoreCase));
         if (entry.FullName != "Zhuguang.exe" || entry.Length is < 1 or > 256L * 1024 * 1024)
             throw new InvalidDataException();
@@ -160,6 +168,25 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
             throw new LauncherError("安装包内的启动器版本不一致。");
     }
 
+    // The 1.6.2 parent extracts only the EXE. Its release proof and the signed
+    // ZIP must still authenticate this very image, site and version offline.
+    internal static void VerifyChild(string dir, SiteBinding trusted)
+    {
+        CheckMembers(dir);
+        var proof = Read<ReleaseProof>(Path.Join(dir, "release.json"));
+        var release = Feed.VerifyRelease(proof, trusted.Pin, null, trusted.Origin);
+        if (release.Version != VersionText) throw new InvalidDataException();
+        PrepareExecutable(dir, release, trusted.Pin, false);
+    }
+
+    private static void CheckMembers(string dir)
+    {
+        Plain(dir, true);
+        var paths = Directory.GetFileSystemEntries(dir);
+        if (paths.Length != Members.Length || paths.Any(p => !Members.Contains(Path.GetFileName(p))))
+            throw new InvalidDataException();
+    }
+
     private Package Describe(Guid id)
     {
         CheckFolder();
@@ -183,13 +210,11 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
         var dir = PathFor(target.Id);
         if (Describe(target.Id) != target ||
             Version.Parse(target.Release.Version) <= Version.Parse(VersionText)) throw new InvalidDataException();
-        var paths = Directory.GetFileSystemEntries(dir);
-        if (paths.Length != Members.Length || paths.Any(p => !Members.Contains(Path.GetFileName(p))))
-            throw new InvalidDataException();
+        CheckMembers(dir);
         var exe = Path.Join(dir, "Zhuguang.exe");
         Plain(exe, false);
         using var image = File.OpenRead(exe);
-        PrepareExecutable(dir, target.Release, false);
+        PrepareExecutable(dir, target.Release, pin, false);
         if (trial) CheckIdle();
         var info = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = dir };
         info.ArgumentList.Add("--launcher-session");

@@ -61,29 +61,40 @@ internal static class UpdateChecks
         public void Report(int value) { if (value > 0) source.Cancel(); }
     }
 
-    internal static int Run(string probe, string folder)
+    internal static int Run(string probe, string folder, bool site = false)
     {
-        var root = Path.GetFullPath(folder);
-        Assert(!Directory.Exists(root), "needs a fresh test root");
-        var child = Directory.CreateDirectory(Path.Join(root, "child")).FullName;
+        var local = Path.GetFullPath(folder);
+        Assert(!Directory.Exists(local), "needs a fresh test root");
+        var root = site ? Invite.SiteFolder(local, Invite.TrustedOrigin) : local;
+        var child = Directory.CreateDirectory(Path.Join(local, "child")).FullName;
         Environment.SetEnvironmentVariable("ZHUGUANG_TEST_WINDOW", child);
+        Environment.SetEnvironmentVariable("ZHUGUANG_TEST_LOCAL", site ? local : null);
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var pub = key.ExportSubjectPublicKeyInfo();
         var pin = Convert.ToHexStringLower(SHA256.HashData(pub));
         var invite = new Invite(new Uri(Invite.TrustedOrigin), pub, Encode(RandomNumberGenerator.GetBytes(32)));
         var invitation = "ZG1." + Encode(Encoding.UTF8.GetBytes(Invite.TrustedOrigin)) + "." + Encode(pub) + "." + invite.Token;
-        using var bytes = new MemoryStream();
-        using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
-        {
-            using var entry = zip.CreateEntry("Zhuguang.exe", CompressionLevel.NoCompression).Open();
-            using var file = File.OpenRead(probe);
-            file.CopyTo(entry);
-        }
-        var raw = bytes.ToArray();
-        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var image = System.Diagnostics.FileVersionInfo.GetVersionInfo(probe);
         var target = new Version(image.FileMajorPart, image.FileMinorPart, image.FileBuildPart);
         Assert(target > Version.Parse(AppUpdates.VersionText), "probe must be newer than source");
+        byte[] Archive(byte[] publicKey)
+        {
+            using var bytes = new MemoryStream();
+            using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, true))
+            {
+                using (var entry = zip.CreateEntry("Zhuguang.exe", CompressionLevel.NoCompression).Open())
+                using (var file = File.OpenRead(probe)) file.CopyTo(entry);
+                if (site)
+                {
+                    using var binding = zip.CreateEntry("site.json").Open();
+                    JsonSerializer.Serialize(binding, new { schema = 1, version = target.ToString(),
+                        origin = Invite.TrustedOrigin, publicKey = Encode(publicKey) });
+                }
+            }
+            return bytes.ToArray();
+        }
+        var raw = Archive(pub);
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var release = new LauncherRelease(1, "zhuguang-launcher-win-x64", Invite.TrustedOrigin, target.ToString(),
             Convert.ToHexStringLower(SHA256.HashData(raw)), raw.Length, now, now + 300);
         var server = new Server(invite, key, raw, release);
@@ -154,16 +165,47 @@ internal static class UpdateChecks
         Refused(() => Check(false), "automatic retry loop");
         Assert(server.Packages == count && updates.Installed() == null, "failed trial remains inactive");
         Console.WriteLine("PASS failed startup / ownership / bad build suppression");
+        if (site)
+        {
+            // A 1.6.2 parent doesn't understand site.json. Even a correctly signed
+            // offer must not let a mismatched binding switch the child or its feed.
+            store.Save(new Preferences(invitation, false, AutoUpdate: false));
+            using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var bad = Archive(other.ExportSubjectPublicKeyInfo());
+            var wrong = release with { Size = bad.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bad)) };
+            using var alternate = new HttpClient(new Server(invite, key, bad, wrong));
+            var mismatch = new AppUpdates(root, pin, game.Running);
+            try { mismatch.Check(new Feed(invite, alternate), true, new Progress<int>(), default).GetAwaiter().GetResult(); }
+            catch (LauncherError) { }
+            if (mismatch.Pending is { } invalid)
+            {
+                Assert(!Program.Transfer(mismatch, invalid, gate, ref owner, true) && owner, "reject signer switch");
+                mismatch.Reject(invalid);
+            }
+            Assert(mismatch.Installed() == null && store.Read()!.Invitation == invitation, "preserve old binding");
+            Console.WriteLine("PASS signed archive with wrong site key rejected before activation");
+        }
         Check(true);
         next = updates.Pending!;
         Assert(Program.Transfer(updates, next, gate, ref owner, true) && !owner, "successful transfer");
         updates = new(root, pin, game.Running);
         Assert(updates.Installed() == next, "new selection persisted after ready");
-        Assert(SpinWait.SpinUntil(() =>
+        bool WindowReady(string mode) => SpinWait.SpinUntil(() =>
         {
-            try { return File.ReadAllText(Path.Join(child, "ui-ok")) == release.Version + " manual"; }
+            try { return File.ReadAllText(Path.Join(child, "ui-ok")) == release.Version + " " + mode; }
             catch (IOException) { return false; }
-        }, 15000), "real WebView UI");
+        }, 15000);
+        Assert(WindowReady("manual"), "real WebView UI");
+        if (site)
+        {
+            Assert(store.Read()!.Invitation == invitation && File.Exists(Path.Join(root, "publisher.dat")),
+                "original credential and local pin");
+            using var reopened = new Mutex(true);
+            owner = true;
+            Assert(Program.Transfer(updates, next, reopened, ref owner, false) && !owner &&
+                WindowReady("installed"), "reopen cached site with old entry");
+            Console.WriteLine("PASS prior DPAPI invitation / site identity / real bound window / subsequent offline reopen");
+        }
         var package = Path.Join(root, "updates", "build-" + next.Id.ToString("N"), "launcher.zip");
         File.WriteAllBytes(package, [1]);
         Refused(() => updates.Start(next, Guid.NewGuid(), false, false), "offline tampering");

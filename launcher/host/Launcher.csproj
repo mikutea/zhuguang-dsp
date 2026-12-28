@@ -5,7 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Zhuguang</RootNamespace>
     <AssemblyName>Zhuguang</AssemblyName>
-    <Version>1.6.2</Version>
+    <Version>1.6.3</Version>
     <Product>逐光启动器</Product>
     <Description>逐光联机模组同步与启动</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -15,13 +15,12 @@
     <Nullable>enable</Nullable>
     <DebugType>none</DebugType>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <TrustedOrigin Condition="'$(TrustedOrigin)' == ''">https://example.invalid</TrustedOrigin>
     <LauncherDist Condition="'$(LauncherDist)' == ''">../../dist</LauncherDist>
     <WebView2UseWinRT>false</WebView2UseWinRT>
   </PropertyGroup>
   <ItemGroup>
-    <AssemblyMetadata Include="Origin" Value="$(TrustedOrigin)" />
-    <AssemblyMetadata Include="UpdateKeySHA256" Value="$(UpdateKeySHA256)" />
+    <AssemblyMetadata Include="Origin" Value="$(TrustedOrigin)" Condition="'$(TrustedOrigin)' != ''" />
+    <AssemblyMetadata Include="UpdateKeySHA256" Value="$(UpdateKeySHA256)" Condition="'$(UpdateKeySHA256)' != ''" />
     <ProjectReference Include="../core/Core.csproj"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3967.48"/>
     <EmbeddedResource Include="$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin" LogicalName="BepInEx.UnityDoorstop" Condition="Exists('$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin')" />
@@ -35,8 +34,9 @@
     </ItemGroup>
   </Target>
   <Target Name="CheckSite" BeforeTargets="PrepareForBuild">
-    <Error Condition="'$(TrustedOrigin)' != 'https://example.invalid' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(UpdateKeySHA256)', '^[a-f0-9]{64}$'))" Text="Provide the SHA-256 fingerprint of the expected update signing public key."/>
-    <Error Condition="'$(TrustedOrigin)' != 'https://example.invalid' and !Exists('$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin')" Text="Run scripts/prepare-launcher.py with the reviewed BepInEx ZIP." />
+    <Error Condition="'$(TrustedOrigin)' == '' and '$(UpdateKeySHA256)' != ''" Text="A pinned signing key requires a site origin."/>
+    <Error Condition="'$(TrustedOrigin)' != '' and !$([System.Text.RegularExpressions.Regex]::IsMatch('$(UpdateKeySHA256)', '^[a-f0-9]{64}$'))" Text="Provide the SHA-256 fingerprint of the expected update signing public key."/>
+    <Error Condition="!Exists('$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin')" Text="Run scripts/prepare-launcher.py with the reviewed BepInEx ZIP." />
     <Error Condition="!Exists('$(LauncherDist)/launcher/index.html')" Text="Build launcher/ui with Vite before publishing."/>
   </Target>
 </Project>

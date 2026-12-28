@@ -2,20 +2,21 @@
 
 <p align="center">
   <strong>《戴森球计划》Nebula 联机工具</strong><br>
-  1.6.2 正式版 · Windows x64 · 局域网联机无需域名
+  1.6.3 正式版 · Windows x64 · 局域网联机无需域名
 </p>
 
 <p align="center">
-  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.2/Zhuguang-Host-1.6.2-win-x64.zip"><img src="docs/images/link-host.webp" width="200" alt="下载服主版 ZIP"></a>
-  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.2/Zhuguang-LAN-1.6.2-win-x64.zip"><img src="docs/images/link-player.webp" width="200" alt="下载局域网玩家版 ZIP"></a>
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.3/Zhuguang-Host-1.6.3-win-x64.zip"><img src="docs/images/link-host.webp" width="200" alt="下载服主版 ZIP"></a>
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.3/Zhuguang-LAN-1.6.3-win-x64.zip"><img src="docs/images/link-player.webp" width="200" alt="下载局域网玩家版 ZIP"></a>
   <a href="#交给-ai-部署"><img src="docs/images/link-ai.webp" width="200" alt="交给 AI 部署"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.2/Zhuguang-Host-1.6.2-win-x64.zip">服主版</a> ·
-  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.2/Zhuguang-LAN-1.6.2-win-x64.zip">玩家版</a> ·
-  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.2/SHA256SUMS.txt">校验值</a> ·
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.3/Zhuguang-Host-1.6.3-win-x64.zip">服主版</a> ·
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.3/Zhuguang-LAN-1.6.3-win-x64.zip">玩家版</a> ·
+  <a href="https://github.com/mikutea/zhuguang-dsp/releases/download/v1.6.3/SHA256SUMS.txt">校验值</a> ·
   <a href="docs/self-host.md">六步开服</a> ·
+  <a href="docs/updates.md">版本升级</a> ·
   <a href="docs/lan-player.md">玩家入门</a> ·
   <a href="docs/ai-deploy.md">AI 手册</a>
 </p>
@@ -30,7 +31,19 @@
 | 房主发来的 `world.zglan` | 用 **LAN 玩家版** 的 `Zhuguang-LAN.exe`。向房主单独核对房间包的完整 SHA-256 |
 | 站点发来的个人邀请 | 向该房主领取 **站点专用启动器**。先核对左上角的站点，再输入邀请 |
 
-> **下载须知**　请从 [1.6.2 正式版发布页](https://github.com/mikutea/zhuguang-dsp/releases/tag/v1.6.2) 核对来源和 `SHA256SUMS.txt`。启动器没有商业 Windows 代码签名，请勿关闭系统防护。请自备游戏、Steam 账号和 Nebula 等模组。不需要注册逐光账号。
+> **下载须知**　请从 [1.6.3 正式版发布页](https://github.com/mikutea/zhuguang-dsp/releases/tag/v1.6.3) 核对来源和 `SHA256SUMS.txt`。启动器没有商业 Windows 代码签名，请勿关闭系统防护。请自备游戏、Steam 账号和 Nebula 等模组。不需要注册逐光账号。
+
+## 已经在用逐光？
+
+**从 1.6.2 升级一次**　等空服和备份结束，只退出旧面板。在新目录解压 1.6.3 服主版，双击 `Start.cmd` 并选择原来的私有配置。无需重新建服。保留旧程序、游戏任务和完整存档。局域网玩家需先换一次新版，使用站点邀请的玩家可从原启动器升级。
+
+| 从 1.6.3 开始 | 在哪里更新 | 默认联网行为 |
+| --- | --- | --- |
+| 服主控制台 | 「服务器 → 系统更新」可选手动、仅提醒或空服自动更新，可锁定和回退 | 手动检查时访问 GitHub |
+| 局域网启动器 | 玩家可勾选「启动时自动更新」或导入离线包 | 默认关闭自动检查 |
+| 站点启动器 | 服主验签并绑定自己的站点，玩家从房主处接收更新 | 玩家只访问所加入的站点 |
+
+[离线导入、回退和首次升级](docs/updates.md) · [自有站点免编译发行](docs/self-host-launcher.md)。通用 Site 模板仅供服主使用。请勿直接把模板发给玩家。
 
 ## 交给 AI 部署
 

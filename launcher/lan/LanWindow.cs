@@ -18,6 +18,14 @@ internal sealed class LanWindow : Form
     private const string FileHint = "选择本机的 .zglan 文件，或将 world.zglan 放在启动器同一目录。";
 
     private readonly LanSession session;
+    private readonly LanUpdates updater;
+    private readonly string entryFolder;
+    private readonly Panorama banner;
+    private readonly Command check, offline;
+    private readonly CheckBox automatic;
+    private CancellationTokenSource? checking;
+    private bool queued, closing;
+    internal bool Restart { get; private set; }
     private readonly Command choose, copy, import, remove, start, stop;
     private readonly Label room, address, file, match, state, profile;
     private readonly Panel hint;
@@ -28,12 +36,15 @@ internal sealed class LanWindow : Form
     private string? source;
     private CancellationTokenSource? work;
 
-    internal LanWindow(LanSession session)
+    internal LanWindow(LanSession session, LanUpdates updater, string entryFolder, Action? ready,
+        bool fallback, bool updated)
     {
         this.session = session;
+        this.updater = updater;
+        this.entryFolder = entryFolder;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         var page = Page(this, "逐光 · 局域网联机", 888, 662);
-        Place(page, new Panorama(), 0, 0, 888, 230);
+        banner = Place(page, new Panorama(), 0, 0, 888, 230);
 
         var info = Place(page, new Frame(), 26, 230, 836, 92);
         IconAt(info, Glyph.Package, 20, 17);
@@ -82,6 +93,24 @@ internal sealed class LanWindow : Form
         progress = Place(page, new SyncBar { Visible = false, AccessibleName = "同步进度" }, 26, 563, 836, 4);
         remove = ActionButton(page, "撤销游戏引导", Glyph.Undo, 24, 608, 143, 34);
         stop = ActionButton(page, "取消操作", Glyph.Cancel, 24, 608, 122, 34);
+        check = ActionButton(page, "检查更新", Glyph.Update, 168, 608, 111, 34);
+        check.AccessibleDescription = "从 GitHub 检查启动器更新，不发送房间和玩家信息。";
+        offline = ActionButton(page, "离线更新", Glyph.Package, 288, 608, 111, 34);
+        offline.AccessibleDescription = "选择本机签名清单，读取同目录的局域网启动器 ZIP。";
+        automatic = Place(page, new TrustBox {
+            Text = "启动时自动更新 · GitHub", Checked = updater.Automatic,
+            AccessibleDescription = "开启后启动时从 GitHub 下载新版，下次打开时使用。取消勾选可关闭。"
+        }, 410, 608, 208, 34);
+        check.Click += async (_, _) =>
+        {
+            if (checking != null) checking.Cancel();
+            else if (queued) RestartForUpdate();
+            else await CheckUpdate(false);
+        };
+        offline.Click += async (_, _) => await OfflineUpdate();
+        automatic.Click += (_, _) => ToggleUpdates();
+        UpdateNotice(fallback ? "新版未能打开，已回到可用版本。" : updated ? "启动器已更新。" :
+            automatic.Checked ? "启动时自动更新已开启" : "仅手动更新 · GitHub 或本机");
         start = ActionButton(page, "同步并启动", Glyph.Play, 620, 577, 242, 62);
         stop.Click += (_, _) => CancelWork();
         choose.Click += async (_, _) => await Choose();
@@ -98,13 +127,18 @@ internal sealed class LanWindow : Form
         start.Click += async (_, _) => await Launch();
         FormClosing += (_, e) =>
         {
-            if (work == null) return;
+            if (work != null) { e.Cancel = true; CancelWork(); }
+            if (checking == null) return;
+            closing = work == null;
             e.Cancel = true;
-            CancelWork();
+            checking.Cancel();
         };
         Shown += async (_, _) =>
         {
-            var path = Path.Join(AppContext.BaseDirectory, "world.zglan");
+            try { ready?.Invoke(); }
+            catch { Close(); return; }
+            if (!fallback && !updated && automatic.Checked) _ = CheckUpdate(true);
+            var path = Path.Join(entryFolder, "world.zglan");
             try { if (File.Exists(WorldBundle.LocalPath(path))) await Preview(path); }
             catch (Exception e) { Error(e); }
         };
@@ -180,6 +214,106 @@ internal sealed class LanWindow : Form
         Say("正在等待当前操作安全结束，请稍候。");
     }
 
+    private void UpdateNotice(string text)
+    {
+        banner.Notice = $"v{LanUpdates.VersionNow}   ·   {text}";
+        banner.AccessibleDescription = banner.Notice;
+        banner.Invalidate();
+    }
+
+    private void ToggleUpdates()
+    {
+        try
+        {
+            if (!automatic.Checked) checking?.Cancel();
+            updater.SetAutomatic(automatic.Checked);
+            if (!automatic.Checked) queued = false;
+            UpdateNotice(automatic.Checked ? "下次启动时从 GitHub 自动更新。" : "已关闭自动更新。");
+        }
+        catch
+        {
+            automatic.Checked = updater.Automatic;
+            UpdateNotice("未能保存设置，请检查本机目录权限。");
+        }
+        RefreshActions();
+    }
+
+    private async Task OfflineUpdate()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "选择签名清单，请将对应的 LAN ZIP 放在同一目录", Filter = "逐光签名清单|zhuguang-stable.json",
+            InitialDirectory = entryFolder, AddToRecent = false, RestoreDirectory = true,
+            DereferenceLinks = false, CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK) await CheckUpdate(false, dialog.FileName);
+    }
+
+    private async Task CheckUpdate(bool auto, string? manifest = null)
+    {
+        if (checking != null || work != null || queued || closing) return;
+        using var cancel = new CancellationTokenSource();
+        checking = cancel;
+        var token = cancel.Token;
+        RefreshActions();
+        UpdateNotice(manifest == null ? "正在检查 GitHub 更新，可照常联机…" : "正在验证本机签名清单…");
+        LanUpdates.Package? package = null;
+        try
+        {
+            var offer = await Task.Run(() => updater.Check(auto, manifest, token), token);
+            token.ThrowIfCancellationRequested();
+            if (offer == null) { UpdateNotice("未发现可用新版。"); return; }
+            if (!auto)
+            {
+                var release = offer.Release;
+                using var prompt = Prompt($"更新启动器至 {release.Version}",
+                    "签名已验证。更新保存在本机独立目录，下次打开时启用。房间包、游戏和个人档案保持原样。",
+                    $"{release.Name}\r\n{release.Size / 1048576.0:F1} MiB\r\n\r\nSHA-256\r\n{release.Sha256}",
+                    "取消", manifest == null ? "从 GitHub 下载" : "从本机导入", false, "更新包大小与 SHA-256");
+                if (prompt.ShowDialog(this) != DialogResult.OK) { UpdateNotice("已取消更新。"); return; }
+            }
+            var status = new Progress<int>(n =>
+            {
+                if (checking != cancel || token.IsCancellationRequested) return;
+                UpdateNotice(n == 100 ? "正在验证更新包和程序…" :
+                    $"{(manifest == null ? "正在下载" : "正在导入")} {offer.Release.Version}   ·   {n}%");
+            });
+            package = await Task.Run(() => updater.Prepare(offer, status, token), token);
+            token.ThrowIfCancellationRequested();
+            updater.Queue(package);
+            queued = true;
+            UpdateNotice($"已准备 {offer.Release.Version}，下次打开时生效。");
+        }
+        catch (LauncherError ex) { UpdateNotice(ex.Message); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { UpdateNotice("已取消更新，可照常联机。"); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        { UpdateNotice("暂时无法连接 GitHub，可照常联机。"); }
+        catch (FileNotFoundException) when (manifest != null) { UpdateNotice("未找到与清单对应的 LAN ZIP。"); }
+        catch { UpdateNotice("更新验证或写入失败，已保留当前版本。"); }
+        finally
+        {
+            if (package != null && !queued) updater.Discard(package.Id);
+            checking = null;
+            RefreshActions();
+            if (closing) Close();
+        }
+    }
+
+    private void RestartForUpdate()
+    {
+        try
+        {
+            updater.RequireIdle();
+            if (MessageBox.Show(this, "现在重启逐光并启用新版？重新打开后需要再次核对房间包。也可下次启动时更新。",
+                "逐光 · 启动器更新", MessageBoxButtons.OKCancel, MessageBoxIcon.Information,
+                MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
+            updater.RequireIdle();
+            Restart = true;
+            Close();
+        }
+        catch { UpdateNotice("暂时不能重启，请退出游戏后再试。"); }
+    }
+
     private void Say(string text, bool error = false)
     {
         state.Text = text;
@@ -215,6 +349,13 @@ internal sealed class LanWindow : Form
         choose.Accent = selected == null;
         choose.Invalidate();
         remove.Visible = ready;
+        check.Enabled = ready && !closing;
+        check.Text = checking != null ? "取消更新" : queued ? "重启更新" : "检查更新";
+        check.Accent = queued;
+        check.Symbol = checking == null ? Glyph.Update : Glyph.Cancel;
+        check.Invalidate();
+        offline.Enabled = ready && checking == null && !queued && !closing;
+        automatic.Enabled = ready && !closing;
         stop.Visible = !ready;
         stop.Enabled = work?.IsCancellationRequested == false;
         hint.Visible = !expected.Focused && expected.Text.Length == 0;
@@ -246,7 +387,7 @@ internal sealed class LanWindow : Form
     {
         using var dialog = new OpenFileDialog {
             Title = "选择已复制到本机的房间包", Filter = "逐光局域网房间包 (*.zglan)|*.zglan",
-            InitialDirectory = AppContext.BaseDirectory, AddToRecent = false, RestoreDirectory = true,
+            InitialDirectory = entryFolder, AddToRecent = false, RestoreDirectory = true,
             DereferenceLinks = false, CheckFileExists = true
         };
         if (dialog.ShowDialog(this) == DialogResult.OK) await Preview(dialog.FileName);
@@ -288,7 +429,7 @@ internal sealed class LanWindow : Form
         if (source != null) { ResetImport(); return; }
         using var dialog = new FolderBrowserDialog {
             Description = "选择独立玩家档案，所选目录内应有 BepInEx 文件夹。", UseDescriptionForTitle = true,
-            ShowNewFolderButton = false, InitialDirectory = AppContext.BaseDirectory, AddToRecent = false
+            ShowNewFolderButton = false, InitialDirectory = entryFolder, AddToRecent = false
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try
@@ -301,7 +442,8 @@ internal sealed class LanWindow : Form
         catch (Exception ex) { Error(ex); }
     }
 
-    private Form Prompt(string title, string detail, string contents, string cancelText, string confirmText, bool personal)
+    private Form Prompt(string title, string detail, string contents, string cancelText, string confirmText, bool personal,
+        string? contentName = null)
     {
         var prompt = new Form { Icon = Icon, ShowInTaskbar = false, MinimizeBox = false };
         int height = personal ? 442 : 358;
@@ -311,7 +453,7 @@ internal sealed class LanWindow : Form
         Caption(page, detail, 23, 58, 658, 50, Muted);
         var list = Place(page, new Frame(), 24, 119, 656, height - 209);
         Place(list, new RichTextBox {
-            AccessibleName = personal ? "个人 DLL 路径与 SHA-256" : "游戏目录与引导文件",
+            AccessibleName = contentName ?? (personal ? "个人 DLL 路径与 SHA-256" : "游戏目录与引导文件"),
             BorderStyle = BorderStyle.None, BackColor = Plate, ForeColor = Ink, Font = new Font("Consolas", 10.5f),
             ReadOnly = true, DetectUrls = false, WordWrap = false, ScrollBars = RichTextBoxScrollBars.Both, Text = contents
         }, 15, 14, 626, list.Height - 28);
@@ -339,6 +481,7 @@ internal sealed class LanWindow : Form
 
     private void RemoveBootstrap()
     {
+        checking?.Cancel();
         try { Say(session.Remove(game => Confirm(game, false)) ? "已撤销引导，所有独立档案均已保留。" : "已取消撤销。"); }
         catch (Exception ex) { Error(ex); }
     }
@@ -353,6 +496,7 @@ internal sealed class LanWindow : Form
 
     private Task Launch() => Busy(async token =>
     {
+        checking?.Cancel();
         Say("正在复核本机房间包…");
         var updates = new Progress<SyncProgress>(p =>
         {
@@ -375,6 +519,7 @@ internal sealed class LanWindow : Form
     private sealed class Panorama : Control
     {
         private readonly Bitmap scene;
+        internal string Notice = "";
 
         internal Panorama()
         {
@@ -413,6 +558,9 @@ internal sealed class LanWindow : Form
             g.DrawString("逐光  /  ZHUGUANG", mark, gold, 60, 43);
             g.DrawString("局域网联机", title, white, 29, 72);
             g.DrawString("同步本机模组，在 Nebula 中手动加入房间。", caption, pale, 34, 143);
+            using var version = new Font(Font.FontFamily, 13, FontStyle.Regular, GraphicsUnit.Pixel);
+            using var cyan = new SolidBrush(Cyan);
+            g.DrawString(Notice, version, cyan, 34, 177);
         }
     }
 
@@ -458,7 +606,7 @@ internal sealed class LanWindow : Form
         }
     }
 
-    private enum Glyph { Package, Folder, Copy, Shield, Hash, Person, Import, Undo, Cancel, Play, Info, Alert, Check }
+    private enum Glyph { Package, Folder, Copy, Shield, Hash, Person, Import, Undo, Cancel, Play, Info, Alert, Check, Update }
 
     private static void IconAt(Control parent, Glyph glyph, int x, int y)
     {
@@ -513,6 +661,12 @@ internal sealed class LanWindow : Form
                 Line(new(3, 8), new(15, 8));
                 g.DrawArc(pen, 10, 8, 11, 11, -90, 180);
                 Line(new(16, 19), new(7, 19));
+                break;
+            case Glyph.Update:
+                g.DrawArc(pen, 3, 3, 18, 18, 197, 144);
+                g.DrawArc(pen, 3, 3, 18, 18, 17, 144);
+                Line(new(15, 9), new(21, 9), new(21, 3));
+                Line(new(9, 15), new(3, 15), new(3, 21));
                 break;
             case Glyph.Cancel:
                 Line(new(5, 5), new(19, 19));

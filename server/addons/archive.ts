@@ -32,7 +32,7 @@ export function zip(files: Record<string, string | Buffer>) {
   })
 }
 
-export function unzip(data: Buffer, max = 128 * 1024 ** 2) {
+export function unzip(data: Buffer, max = 128 * 1024 ** 2, maxEntries = 1800) {
   return new Promise<Map<string, Buffer>>((resolve, reject) => {
     const files = new Map<string, Buffer>()
     const names = new Set<string>()
@@ -46,7 +46,7 @@ export function unzip(data: Buffer, max = 128 * 1024 ** 2) {
           reader.close()
           reject(new PackageError('ZIP 路径、校验或解压大小异常。'))
         }
-        if (reader.entryCount > 1800) return stop()
+        if (reader.entryCount > maxEntries) return stop()
         reader.on('error', stop)
         reader.once('end', () => {
           reader.close()

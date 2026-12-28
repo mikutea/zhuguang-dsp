@@ -6,6 +6,8 @@
 npm ci --ignore-scripts --no-fund --no-audit
 npm run check
 node scripts/check-portal-lifecycle.mjs dist/web
+node --import tsx scripts/check-system-updates.mjs
+node --import tsx --test launcher/checks/site-stage.test.mjs
 node --import tsx --test launcher/checks/dashboard.test.ts
 node --import tsx --test launcher/catalog/prepare.test.mjs
 powershell.exe -NoProfile -STA -File .\scripts\selfhost\tests\setup-wizard.ps1
@@ -22,6 +24,10 @@ node --import tsx scripts/host-interop/verify.ts .\integrations\bridge
 - 通用 LAN 版用 .NET 10 SDK、Python 3 和已审核的原包构建，见 [玩家指南](lan-player.md)。对外分发前可用 `--runtime-patch 10.0.15` 指定已验证的 .NET 10 补丁版本，请核对包内许可文件所列版本。可通过 `--world` 与 `--sha256` 验收本机导出的样本，样本不能对外发布。
 - 独立站点启动器按 [构建指南](self-host-launcher.md) 使用站点自己的密钥和 HTTPS 来源。源码目录另有 [.NET 离线回归](../launcher/offline/README.md)。
 - 便携工具的重打包步骤见 [便携发行](portable.md)。只有发布时才把公开且经过复核的运行时和预编译 Bridge 打包，开发阶段不读取服务实例。
+
+## 1.6.3 的更新边界
+
+更新验收用临时签名密钥、隔离的控制台进程和合成游戏状态。覆盖离线包、玩家中途上线、进程交接、重开、回退、失败锁定、自有站点签名以及配置和成组文件不变。更新测试中的高版本仅存在于测试目录。最终签名后按[便携发行步骤](portable.md)再次验证实际附件。Windows 客户端的升级检查与真实游戏联机验收分开记录。
 
 ## 1.6.2 正式发布前的 Steam 实测
 

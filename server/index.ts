@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { buildServer } from './api.js'
 import { demoConfig, readConfig } from './config.js'
 import { defaults } from '../shared/site.js'
+import { releaseChannel, supervise, panelWorker, workerListening } from './upgrades/runtime.js'
 import { Control } from './control.js'
 
 const { values: args } = parseArgs({
@@ -49,10 +50,20 @@ async function main() {
       return
     }
   }
-  const control = await Control.open(config)
+  const root = fileURLToPath(new URL('../../', import.meta.url))
+  const channel = releaseChannel(config, root)
+  if (channel) return supervise(config, resolve(args.config ?? 'control.config.json'), root, channel)
+  const runtime = panelWorker(async () => close())
+  let close: () => Promise<void>
+  const control = await Control.open(config, undefined, !runtime)
   try {
-    const app = await buildServer(control, built ? web : undefined)
+    const app = await buildServer(control, built ? web : undefined, runtime)
+    close = () => app.close()
     const url = await app.listen({ host: '127.0.0.1', port: config.port })
+    if (runtime) workerListening(runtime, () => {
+      control.startMonitoring()
+      void runtime.onActive?.().catch(() => console.error('无法启动系统更新检查。'))
+    })
     if (args.open) showPreview(config.port)
     console.log(
       'Dyson Control · ' +
@@ -66,8 +77,10 @@ async function main() {
         process.exitCode = 1
       })
     }
-    process.once('SIGINT', end)
-    process.once('SIGTERM', end)
+    if (!runtime) {
+      process.once('SIGINT', end)
+      process.once('SIGTERM', end)
+    }
   } catch (err) {
     await control.close()
     throw err

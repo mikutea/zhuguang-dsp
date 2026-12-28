@@ -7,7 +7,7 @@
 用实际将运行面板的 Windows 身份执行检查，示例路径换成审核过的安装目录。源码版可在项目根使用 `node --import tsx server/host/check.ts --config <绝对路径>`。
 
 ```powershell
-node "C:\Program Files\Dyson Control Next\versions\1.6.2\dist\server\host\check.js" --config C:\DysonPrivate\control.config.json
+node "C:\Program Files\Dyson Control Next\versions\1.6.3\dist\server\host\check.js" --config C:\DysonPrivate\control.config.json
 ```
 
 检查工具只读取配置、进程、任务、目录和签名快照。不会创建数据库、启动面板、启动游戏、写请求或输出玩家、密钥和内部路径。退出码 1 表示检查未完成，2 表示宿主条件不满足。退出码 0 表示本次只读检查通过。停服时的 `heartbeat=pending` 表示心跳还需在游戏启动后核对。面板的 `/healthz` 只证明面板本身已就绪。
