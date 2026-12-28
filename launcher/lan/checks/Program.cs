@@ -98,8 +98,43 @@ internal static class Program
         return Hash(flat);
     }
 
+    [STAThread]
     private static async Task Main(string[] args)
     {
+        if (args.Length == 4 && args[0] == "--handoff")
+        {
+            UpdateChecks.Child(Guid.ParseExact(args[1], "N"), Guid.ParseExact(args[2], "N"), args[3] == "ready");
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--updates")
+        {
+            await UpdateChecks.Run(args[1], args[2]);
+            return;
+        }
+        if (args.Length == 3 && args[0] == "--verify-release")
+        {
+            await UpdateChecks.VerifyRelease(args[1], args[2]);
+            return;
+        }
+        if (args.Length == 2 && args[0] == "--preview")
+        {
+            if (Path.Exists(args[1])) throw new Exception("Use a new local test directory");
+            var directory = Directory.CreateDirectory(WorldBundle.LocalPath(args[1])).FullName;
+            var appDir = Directory.CreateDirectory(Path.Join(directory, "app")).FullName;
+            var fake = new FakeGame();
+            var preview = new LanSession(Path.Join(directory, "profiles"), fake, Path.Join(appDir, LanUpdates.Exe));
+            ApplicationConfiguration.Initialize();
+            using var form = new LanWindow(preview, new LanUpdates(Path.Join(directory, "updates"), fake.Running),
+                appDir, null, false, false);
+            form.ShowInTaskbar = false;
+            form.Opacity = 0;
+            form.Show();
+            var page = form.Controls[0];
+            using var bitmap = new Bitmap(page.Width, page.Height);
+            page.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+            bitmap.Save(Path.Join(directory, "window.png"));
+            return;
+        }
         if (args.Length is not (1 or 3) || Path.Exists(args[0])) throw new Exception("Use a fresh local test directory");
         var top = WorldBundle.LocalPath(args[0]);
         var app = Directory.CreateDirectory(Path.Join(top, "application")).FullName;

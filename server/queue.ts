@@ -22,8 +22,14 @@ export class Queue {
     private change: () => void,
     private deadlineMs = 20 * 60_000
   ) {}
+  private switching = false
   get busy() {
-    return !!this.active || !!this.waiting.length
+    return this.switching || !!this.active || !!this.waiting.length
+  }
+  reserveSwitch() {
+    if (this.busy || !this.healthy) throw new Problem(409, 'BUSY', '控制台正在执行其他任务。')
+    this.switching = true
+    return () => { this.switching = false }
   }
   get healthy() {
     return !this.failure && !this.closing
@@ -31,6 +37,7 @@ export class Queue {
   submit(id: string, cmd: Command, origin: Origin = 'admin', digest = digestOf(cmd), policy?: Policy): Job {
     const old = this.journal.job(id, digest)
     if (old) return old
+    if (this.switching) throw new Problem(409, 'BUSY', '控制台正在切换版本，请稍后再试。')
     if (!this.healthy) throw new Problem(503, 'QUEUE', '任务队列暂停，请检查数据库和磁盘空间。')
     if (this.waiting.length >= 20) throw new Problem(429, 'QUEUE', '等待中的任务过多，请稍后再试。')
     const label = origin === 'timer' ? '自动备份' : origin === 'recovery' ? '故障恢复' : actionTitle(cmd)

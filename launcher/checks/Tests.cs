@@ -97,6 +97,9 @@ internal static class Tests
         {
             if (args is ["--entry", var url, var home]) return EntryChecks.Run(url, home).GetAwaiter().GetResult();
             if (args is ["--updates", var probe, var folder]) return UpdateChecks.Run(probe, folder);
+            if (args is ["--site-updates", var siteProbe, var local]) return UpdateChecks.Run(siteProbe, local, true);
+            if (args.Length is 2 or 3 && args[0] == "--site")
+                return SiteChecks.Run(args[1], args.ElementAtOrDefault(2));
             if (args is ["--bootstrap", var sandbox])
             {
                 BootstrapChecks.Run(sandbox);

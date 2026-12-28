@@ -1,14 +1,19 @@
-import { createPrivateKey, createPublicKey, sign, type KeyObject } from 'node:crypto'
-import { lstat } from 'node:fs/promises'
+import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 'node:crypto'
+import { lstat, rm } from 'node:fs/promises'
 import { z } from 'zod'
 import type { PublicLauncher } from '../shared/portal.js'
 import type { Control } from './control.js'
+import { bindSiteArchive } from './siteArchive.js'
+import { compareVersions, decode, stableVersion, verifyAsset, verifyStable } from './upgrades/stable.js'
+import { room } from './upgrades/slots.js'
 import { Problem } from './config.js'
 import { readBytes } from './host/io.js'
 import { verifyPlugin, BepInEx, type PackageRecord } from './addons/catalog.js'
 import { payload } from './addons/loader.js'
 import { unzip, zip } from './addons/archive.js'
 import {
+  atomic,
+  read,
   safe,
   sha,
   checksum,
@@ -22,6 +27,15 @@ import {
 
 const limit = 96 * 1024 ** 2
 const maxCache = 192 * 1024 ** 2
+const siteProgram = z.strictObject({
+  kind: z.literal('zhuguang-local-program-v1'),
+  origin: z.string(),
+  version: stableVersion,
+  sha256: checksum,
+  size: z.number().int().positive().max(maxCache)
+})
+const programProof = z.strictObject({ payload: z.string(), signature: z.string() })
+const programFile = 'active-program.json'
 export const launcherMeta = z.strictObject({
   version,
   size: z
@@ -169,11 +183,28 @@ export class Distribution {
     if (signing.asymmetricKeyType !== 'ec' || signing.asymmetricKeyDetails?.namedCurve !== 'prime256v1')
       unavailable()
     const publicKey = createPublicKey(signing).export({ type: 'spki', format: 'der' }).toString('base64url')
-    const file = await lstat(await safe(dir, 'launcher.zip'), { bigint: true })
+    // Only the program moves. The operator's original catalog stays authoritative.
+    let archiveName = 'launcher.zip'
+    const active = await read(await safe(dir, programFile), 4096)
+    if (active) {
+      const proof = programProof.parse(parseJSON(active))
+      const payload = decode(proof.payload)
+      if (!verify('sha256', payload, { key: createPublicKey(signing), dsaEncoding: 'ieee-p1363' },
+          decode(proof.signature))) unavailable()
+      const program = siteProgram.parse(parseJSON(payload))
+      if (program.origin !== publicOrigin) unavailable()
+      if (compareVersions(program.version, launch.version) > 0) {
+        launch.version = program.version
+        launch.sha256 = program.sha256
+        launch.size = program.size
+        archiveName = 'program-' + program.sha256 + '.zip'
+      }
+    }
+    const file = await lstat(await safe(dir, archiveName), { bigint: true })
     if (!file.isFile() || file.nlink !== 1n || file.size !== BigInt(launch.size)) unavailable()
     const stamp = [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':')
     const identity = JSON.stringify([dir, publicOrigin, publicKey, launch.version, launch.sha256, stamp])
-    return { dir, origin: publicOrigin, launch, signing, publicKey, identity }
+    return { dir, origin: publicOrigin, launch, signing, publicKey, identity, archiveName, active }
   }
   private async release() {
     const r = await this.launcherRelease()
@@ -185,7 +216,7 @@ export class Distribution {
     // Pin one verified snapshot for all concurrent downloads. Never reopen the
     // path to serve bytes after hashing, and reject a rollout during that read.
     if (this.archive?.identity === r.identity) return this.archive.bytes
-    const bytes = fixed(r.dir, 'launcher.zip', r.launch.size, r.launch.sha256).then(async data => {
+    const bytes = fixed(r.dir, r.archiveName, r.launch.size, r.launch.sha256).then(async data => {
       if (data.length !== r.launch.size || (await this.launcherRelease()).identity !== r.identity)
         unavailable()
       return data
@@ -336,6 +367,57 @@ export class Distribution {
       if (entry) await fixed(r.dir, entry.sha256 + '.dll', 1024 ** 2, entry.sha256)
       return { origin: r.origin, publicKey: r.publicKey, requiresEntry: !!entry }
     })
+  }
+  async programVersion() {
+    if (this.control.config.mode !== 'windows' || !this.control.config.publicOrigin) return null
+    return (await this.release()).launch.version
+  }
+  async publishProgram(proof: Buffer, generic: Buffer, reserve: () => Promise<() => void>) {
+    const release = verifyStable(proof)
+    verifyAsset(release.assets.site, generic)
+    const before = await this.release()
+    if (compareVersions(release.version, before.launch.version) <= 0)
+      throw new Problem(409, 'UPDATE', '站点已是相同或更高版本。')
+    const issuer = await this.admissionIssuer()
+    if (issuer.origin !== before.origin || issuer.publicKey !== before.publicKey) unavailable()
+    const bytes = await bindSiteArchive(generic, issuer, release.version)
+    const program = siteProgram.parse({
+      kind: 'zhuguang-local-program-v1', version: release.version, origin: issuer.origin,
+      sha256: sha(bytes), size: bytes.length
+    })
+    const pointer = await safe(before.dir, programFile)
+    const fresh = signed(program, before.signing)
+    const target = await safe(before.dir, 'program-' + program.sha256 + '.zip')
+    await room(before.dir, bytes.length)
+    const releaseLock = await reserve()
+    try {
+      await atomic(target, bytes)
+      const snapshot = await fixed(before.dir, 'program-' + program.sha256 + '.zip', bytes.length, program.sha256)
+      if (snapshot.length !== bytes.length) unavailable()
+      const current = await this.release()
+      if (current.identity !== before.identity || current.launch.catalog !== before.launch.catalog) unavailable()
+      await atomic(pointer, fresh)
+      try {
+        const after = await this.launcherRelease()
+        if (after.launch.sha256 !== program.sha256 || after.publicKey !== before.publicKey) unavailable()
+        await this.verifiedArchive(after)
+      } catch (err) {
+        if ((await read(pointer, 4096))?.equals(fresh)) {
+          if (before.active) await atomic(pointer, before.active)
+          else await rm(pointer)
+        }
+        throw err
+      }
+    } finally {
+      releaseLock()
+    }
+    // The original first-install ZIP stays intact, as do local invite and key files.
+    if (before.archiveName !== 'launcher.zip' && before.launch.sha256 !== program.sha256) {
+      try {
+        await fixed(before.dir, before.archiveName, before.launch.size, before.launch.sha256)
+        await rm(await safe(before.dir, before.archiveName))
+      } catch { /* Preserve files that have been changed by the operator. */ }
+    }
   }
   async launcherUpdate(hash?: string) {
     const { r, archive } = await this.currentLauncher(hash)

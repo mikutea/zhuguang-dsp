@@ -9,11 +9,13 @@
     <DebugType>none</DebugType>
     <DoorstopFile>$(LauncherDist)/launcher-deps/UnityDoorstop-3.4.0.0.bin</DoorstopFile>
   </PropertyGroup>
-  <!-- Keep network, account and updater code outside the LAN executable. -->
+  <!-- No site, account or invitation client. The optional GitHub updater has a separate trust root. -->
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)../core/*.cs" Link="core/%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../host/SteamGame.cs;$(MSBuildThisFileDirectory)../host/ModSetup.cs" Link="host/%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)WorldBundle.cs;$(MSBuildThisFileDirectory)LanSession.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LanRelease.cs;$(MSBuildThisFileDirectory)LanUpdates.cs;$(MSBuildThisFileDirectory)LanTransfer.cs" />
+    <EmbeddedResource Include="$(MSBuildThisFileDirectory)../../shared/update-key.json" LogicalName="Zhuguang.UpdateKey" />
     <EmbeddedResource Include="$(DoorstopFile)" LogicalName="BepInEx.UnityDoorstop" Condition="'$(LauncherDist)' != '' and Exists('$(DoorstopFile)')" />
   </ItemGroup>
   <Target Name="RequireVerifiedComponent" BeforeTargets="PrepareForBuild">

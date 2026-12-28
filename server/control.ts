@@ -181,27 +181,26 @@ export class Control {
         db.put('initialized', true)
       }
       await ctrl.refresh()
-      if (monitor) {
-        if (config.authorChecks !== false) ctrl.addons.startFollowing()
-        ctrl.timer = setInterval(
-          () => {
-            ctrl
-              .refresh()
-              .then(() => ctrl.tick())
-              .catch(() => {
-                ctrl.last = unknown(config.mode)
-              })
-          },
-          config.mode === 'demo' ? 10_000 : 15_000
-        )
-        ctrl.timer.unref()
-      }
+      if (monitor) ctrl.startMonitoring()
       return ctrl
     } catch (e) {
       journal?.close()
       await release()
       throw e
     }
+  }
+  startMonitoring() {
+    if (this.timer) return
+    if (this.config.authorChecks !== false) this.addons.startFollowing()
+    this.timer = setInterval(() => {
+      this.refresh().then(() => this.tick()).catch(() => {
+        this.last = unknown(this.config.mode)
+      })
+    }, this.config.mode === 'demo' ? 10_000 : 15_000)
+    this.timer.unref()
+  }
+  get latestSample() {
+    return this.last
   }
   private async observe(parent?: AbortSignal) {
     const deadline = AbortSignal.timeout(32_000)

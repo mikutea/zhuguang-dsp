@@ -26,7 +26,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Select-String -LiteralPath "$env:RUNNER_TEMP\dyson.tap" -Pattern '^# skipped 0$')) { throw 'Skipped tests need review' }
       - name: Check launcher catalog, private folders and front-end controls
-        run: node --import tsx --test launcher/checks/dashboard.test.ts launcher/catalog/prepare.test.mjs
+        run: node --import tsx --test launcher/checks/dashboard.test.ts launcher/catalog/prepare.test.mjs launcher/checks/site-stage.test.mjs
       - name: Check private advisor history with synthetic game sessions
         shell: powershell
         run: .\game\tests\AdvisorChecks.ps1
@@ -39,6 +39,8 @@ jobs:
       - name: Verify game setup, interrupted restore guard and rollback with synthetic game files
         run: node --import tsx scripts/selfhost/tests/verify.ts
       - run: npm run release
+      - name: Verify local upgrades, late joins and automatic fallback
+        run: node --import tsx scripts/check-system-updates.mjs
       - name: Verify offline setup and AI inspection
         shell: powershell
         run: .\scripts\selfhost\tests\setup-wizard.ps1 -NodeExe (Get-Command node.exe).Source

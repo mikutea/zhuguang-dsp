@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { ArrowDownToLine, Pause, Play, Shield, Terminal } from 'lucide-react'
 import type { HostLog, RecordPoint, TimeSpan } from '../../shared/contracts.js'
 import { useData } from './data.js'
@@ -6,6 +6,7 @@ import { bytes, decimal, download, elapsed, stamp, stateText } from './format.js
 import { Lifecycle } from './Overview.js'
 import { Performance } from './Performance.js'
 import { DiskDetails } from './Disks.js'
+import Updates from './Updates.js'
 import { Trend, groups, type Group } from './Chart.js'
 import {
   Banner,
@@ -24,7 +25,8 @@ import {
   type PageProps
 } from './ui.js'
 
-const tabs = { status: '运行状态', performance: '性能记录', logs: '游戏日志' }
+const tabs = { status: '运行状态', performance: '性能记录', logs: '游戏日志', updates: '系统更新' }
+const serverTab = () => (location.hash === '#/server/updates' ? 'updates' : 'status')
 const levels = { info: '信息', warning: '警告', error: '错误' }
 function Selector({ group, change }: { group: Group; change: (key: Group) => void }) {
   const ref = useRail<HTMLDivElement>(group)
@@ -123,7 +125,16 @@ function Logs({ tick }: { tick: number }) {
   )
 }
 export default function System(props: PageProps) {
-  const [view, setView] = useState<keyof typeof tabs>('status')
+  const [view, setView] = useState<keyof typeof tabs>(serverTab)
+  useEffect(() => {
+    const sync = () => setView(serverTab())
+    window.addEventListener('hashchange', sync)
+    return () => window.removeEventListener('hashchange', sync)
+  }, [])
+  const selectTab = (next: keyof typeof tabs) => {
+    setView(next)
+    history.replaceState(null, '', next === 'updates' ? '#/server/updates' : '#/server')
+  }
   const [group, setGroup] = useState<Group>('speed')
   const [span, setSpan] = useState<TimeSpan>('1h')
   const { data, tick, go } = props
@@ -135,8 +146,10 @@ export default function System(props: PageProps) {
   return (
     <div className="stack">
       <Panel>
-        <Tabs choices={tabs} value={view} change={setView} />
-        {view === 'logs' ? (
+        <Tabs choices={tabs} value={view} change={selectTab} />
+        {view === 'updates' ? (
+          <Updates {...props} />
+        ) : view === 'logs' ? (
           <Logs tick={tick} />
         ) : view === 'performance' ? (
           <Performance tick={tick} demo={host.source === 'demo'} />

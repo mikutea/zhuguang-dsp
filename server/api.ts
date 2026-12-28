@@ -20,6 +20,9 @@ import { buildLanPack } from './lan.js'
 import { lanAddress } from '../shared/lan.js'
 import { admissionRoutes } from './admission.js'
 import { cutoff, intervalMs, performanceCsv, summarize } from './performance.js'
+import { actionSchema, SystemUpdates } from './upgrades/service.js'
+import { decode, maxEnvelope, maxZip } from './upgrades/stable.js'
+import type { Runtime } from './upgrades/runtime.js'
 import { recoverUploads, releaseUpload, stageUpload } from './uploads.js'
 
 const named = z
@@ -171,8 +174,9 @@ function mountPublicLauncher(server: FastifyInstance, distribution: Distribution
   }
 }
 
-export async function buildServer(control: Control, webDir?: string) {
+export async function buildServer(control: Control, webDir?: string, runtime?: Runtime) {
   const server = Fastify({
+    http: { maxHeaderSize: 32 * 1024 },
     bodyLimit: 256 * 1024,
     requestTimeout: 30 * 60_000,
     connectionTimeout: 0,
@@ -181,6 +185,8 @@ export async function buildServer(control: Control, webDir?: string) {
     onConstructorPoisoning: 'error'
   })
   const auth = new Sessions(control.config, control.db)
+  let receiving = false
+  const system = new SystemUpdates(control, runtime, () => receiving)
   const distribution = control.distribution
   const launcher = new Launcher(control.config, distribution)
   const admission = launcher.admission
@@ -202,6 +208,9 @@ export async function buildServer(control: Control, webDir?: string) {
       .header('Referrer-Policy', 'no-referrer')
       .header('Cross-Origin-Resource-Policy', 'same-origin')
     auth.guard(req)
+    if (runtime && !runtime.active && req.routeOptions.url !== '/healthz')
+      throw new Problem(503, 'BOOT', '控制台正在检查新版本。')
+    if (system.switching && req.method !== 'GET') throw new Problem(503, 'BOOT', '控制台正在切换版本。')
   })
   server.setErrorHandler((err, _req, res) => {
     const issue = problemCode(err)
@@ -212,7 +221,9 @@ export async function buildServer(control: Control, webDir?: string) {
   )
   server.get('/healthz', async (_req, res) => {
     const ready = control.queue.healthy
-    return res.status(ready ? 200 : 503).send({ ready, version })
+    return res.status(ready ? 200 : 503).send({
+      ready, version, ...(runtime ? { baseVersion: runtime.selection.base } : {})
+    })
   })
   const password = z.string().max(160)
   const code = z.string().min(1).max(64)
@@ -241,7 +252,30 @@ export async function buildServer(control: Control, webDir?: string) {
       return ok(await auth.change(req, res, action, body.password, body.code))
     })
   }
-  const overview = () => ok({ ...control.snapshot(), ...admission.pendingSummary() })
+  server.get('/api/system/update', async () => ok(system.view()))
+  server.post('/api/system/update', { bodyLimit: 2048 }, async req =>
+    ok(await system.command(actionSchema.parse(req.body))))
+  await server.register(async child => {
+    child.addContentTypeParser('application/octet-stream', (_req, payload, done) => done(null, payload))
+    child.post('/api/system/update/import', { bodyLimit: maxZip }, async req => {
+      const field = req.headers['x-zhuguang-release']
+      if (req.headers['content-type'] !== 'application/octet-stream' || req.headers['content-encoding'] ||
+          typeof field !== 'string' || field.length > Math.ceil(maxEnvelope * 4 / 3))
+        throw new Problem(400, 'UPDATE', '请选择原始清单和对应的更新包。')
+      let proof: Buffer
+      try { proof = decode(field) } catch {
+        throw new Problem(400, 'UPDATE', '清单编码无效。')
+      }
+      return ok(await system.importArchive(proof, Number(req.headers['content-length']), req.body as Readable,
+        () => auth.guard(req)))
+    })
+  })
+  const overview = () => {
+    const snapshot = control.snapshot()
+    const update = system.notice()
+    if (update) snapshot.notices.push(update)
+    return ok({ ...snapshot, ...admission.pendingSummary() })
+  }
   server.get('/api/overview', async () => overview())
   server.post('/api/refresh', async () => {
     await control.refresh()
@@ -436,8 +470,8 @@ export async function buildServer(control: Control, webDir?: string) {
   })
   await recoverUploads(control.db, control.config.dataDir)
   server.addContentTypeParser('application/zip', (_req, payload, done) => done(null, payload))
-  let receiving = false
   server.post('/api/import', async (req, res) => {
+    if (system.switching) throw new Problem(409, 'BUSY', '控制台正在切换版本。')
     const id = z.uuid().parse(req.headers['x-request-id'])
     const length = Number(req.headers['content-length'])
     if (req.headers['content-type'] !== 'application/zip') throw new Problem(400, 'SIZE', '请选择存档 ZIP。')
@@ -490,8 +524,11 @@ export async function buildServer(control: Control, webDir?: string) {
   })
   server.addHook('preClose', async () => {
     for (const close of streams) close()
+    await system.close()
   })
   server.addHook('onClose', async () => control.close())
   if (webDir) await mountWeb(server, webDir, control.config.web)
+  if (runtime) runtime.onActive = () => system.start()
+  else await system.start()
   return server
 }

@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   ArrowUpToLine,
   CircleHelp,
+  CloudDownload,
   HardDrive,
   Lock,
   RefreshCw,
@@ -52,6 +53,10 @@ export default function Versions({ data, revision, run, busy }: PageProps) {
     <div className="stack">
       <Panel>
         <Heading title="版本核对">
+          <a href="#/server/updates" className="text-link">
+            <CloudDownload />
+            系统更新
+          </a>
           <a
             href="https://thunderstore.io/c/dyson-sphere-program/p/nebula/NebulaMultiplayerMod/changelog/"
             target="_blank"
@@ -209,7 +214,7 @@ export default function Versions({ data, revision, run, busy }: PageProps) {
             {current.issue && <Banner kind="warn">{current.issue}</Banner>}
             <p className="secondary small">
               Steam
-              构建号与游戏内的版本号分别记录。更新游戏前请先核对联机模组的适配范围。面板本身通过本机已校验的发布包升级。
+              构建号与游戏内的版本号分别记录。更新游戏前请先核对联机模组的适配范围。控制台和玩家站点请在「系统更新」中管理。
             </p>
           </div>
         )}

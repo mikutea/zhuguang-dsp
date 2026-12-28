@@ -52,7 +52,8 @@ function Wait-PanelHealthy([object]$Launch) {
             try {
                 $uri = 'http://127.0.0.1:' + $Launch.port + '/healthz'
                 $body = $client.GetStringAsync($uri).GetAwaiter().GetResult() | ConvertFrom-Json
-                if ($body.ready -is [bool] -and $body.ready -and $body.version -ceq $Launch.version) { return }
+                $matchesBase = $body.PSObject.Properties['baseVersion'] -and $body.baseVersion -ceq $Launch.version
+                if ($body.ready -is [bool] -and $body.ready -and ($body.version -ceq $Launch.version -or $matchesBase)) { return }
             } catch { continue }
         }
         throw 'Panel: Startup health verification failed.'

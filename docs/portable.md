@@ -20,4 +20,27 @@ python -I -B scripts/package-portable.py --offline `
 
 便携包用锁文件在隔离目录安装生产依赖，禁用生命周期脚本，检查文件类型、版本和清单。运行时、宿主脚本和 Bridge 只存在于便携包，受管面板升级请用 `npm run release` 的 ZIP。打包器绝不会递归复制服务数据目录。
 
-发布前复读两个 ZIP，核对来源、文件名、摘要、许可证和实际内容。解压到临时固定盘，用自带 Node 运行隔离演示并测试桌面入口，确认无本服默认连接、没有游戏、模组包、凭据、配置、日志和个人数据。上传公开的源码、两份 ZIP 及 SHA256SUMS。局域网的 `world.zglan` 和自有站点启动器应由各房主私下管理。
+发布前复读 Host 和 LAN 包，核对来源、文件名、摘要、许可证和实际内容。解压到临时固定盘，用自带 Node 运行隔离演示并测试桌面入口。房间包和带有站点绑定的玩家程序始终由房主私下分发。
+
+## 签发稳定版
+
+1. 从同一份公开源码构建无站点绑定的 Site 模板。准备经过独立复核的 BepInEx 原始包。此命令不读取服主配置和站点密钥。
+
+```powershell
+node --import tsx scripts/build-launcher.mjs generic --version $version `
+  --bepinex 'D:\Build\BepInEx.zip' --out 'D:\Build\Template' --offline
+```
+
+2. 只把模板 ZIP 放进上述便携打包器的 Release 目录。逐一核对 Host、LAN、Site 三个 ZIP 的内容、版本、隐私、许可和 SHA-256。检查控制台、LAN 程序和 `shared/update-key.json` 绑定相同的发行公钥。模板不含 `site.json`。
+3. 用独立的发布身份签发。示例需要 Windows PowerShell 的后继版本 PowerShell 7.2+ 和当前用户的不可导出 Windows CNG P-256 签名密钥。脚本只接受与源码公钥一致的密钥，三个摘要填入独立复核的结果。自行建服无需持有此密钥。维护自己分支的发行渠道时，请独立管理密钥、仓库下载地址与客户端信任配置。
+
+```powershell
+.\scripts\sign-release.ps1 -Artifacts 'D:\Build\Release' -KeyName $releaseKeyName `
+  -HostSha256 $reviewedHost -LanSha256 $reviewedLan -SiteSha256 $reviewedSite
+node --import tsx scripts/verify-distribution.mjs 'D:\Build\Release'
+```
+
+4. 只发布三份原始 ZIP、`zhuguang-stable.json` 和 `SHA256SUMS.txt`。Git 标签、版本与附件必须一致，先上传完整草稿再发布为最新稳定版。匿名重新下载这五个文件，复跑验签。发布后不替换同版本附件。
+5. 更新器验证原始载荷的 ECDSA P-256 / SHA-256 签名。签名为 64 字节 IEEE P1363 格式，载荷和签名使用无填充 Base64URL。更新验签与 Windows Authenticode 分开。保持发布身份可持续使用，换钥前先用旧身份发布兼容过渡版本。丢失旧签名能力时，通过手动核验的完整新包迁移。
+
+[房主与玩家的更新操作](updates.md)

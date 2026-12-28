@@ -119,6 +119,8 @@ def main():
         notices(artifacts, release)
         digest = hashlib.sha256((release / BINARY).read_bytes()).hexdigest()
         (release / "SHA256SUMS.txt").write_text(f"{digest}  {BINARY}\n", encoding="ascii")
+        # Exercise the actual published Windows image with an ephemeral signing key and local HTTP fixtures.
+        run("dotnet", artifacts / "bin/LanChecks/release/LanChecks.dll", "--updates", work / "updates", release)
         release.rename(out)  # No replacement on Windows.
         print(f"{BINARY}  SHA-256  {digest}")
 

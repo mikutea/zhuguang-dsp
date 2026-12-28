@@ -8,3 +8,5 @@ export type Site = { consolePath: string; playerPath: string | null; publicName?
 export function pagesFor({ consolePath, playerPath }: Site): readonly string[] {
   return [consolePath, playerPath].flatMap(p => !p ? [] : p === '/' ? ['/'] : [p, p + '/'])
 }
+
+export const communityRelease = true

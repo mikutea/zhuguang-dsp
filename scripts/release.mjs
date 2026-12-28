@@ -34,6 +34,7 @@ const trusted = [
   'docs/images/starlight.png',
   'docs/windows.md',
   'docs/host.md',
+  'docs/updates.md',
   'docs/vault.md',
   'docs/addons.md',
   'docs/contact.md',
@@ -134,6 +135,12 @@ for (const name of [
   'dist/server/addons/bootstrap.js',
   'dist/server/addons/direct.js',
   'dist/server/lan.js',
+  'dist/server/upgrades/stable.js',
+  'dist/server/upgrades/service.js',
+  'dist/server/upgrades/runtime.js',
+  'dist/server/upgrades/slots.js',
+  'dist/server/upgrades/github.js',
+  'dist/server/siteArchive.js',
   'dist/server/addons/starter.js',
   'dist/server/setup.js',
   'dist/server/doctor.js',
@@ -158,6 +165,11 @@ for (const layer of ['foundry', 'orbit-lan']) {
 const pkg = JSON.parse(files.get('package.json'))
 const lock = JSON.parse(files.get('package-lock.json'))
 const { version } = await import('../dist/shared/contracts.js')
+const { spki } = await import('../dist/server/upgrades/stable.js')
+if (spki !== JSON.parse(await load('shared/update-key.json')).spki)
+  throw Error('控制台与局域网启动器的更新验签公钥不一致。')
+const { communityRelease } = await import('../dist/shared/site.js')
+if (communityRelease !== true) throw Error('发布通道与构建目标不匹配。')
 if (
   pkg.name !== 'dyson-control' ||
   pkg.version !== version ||
