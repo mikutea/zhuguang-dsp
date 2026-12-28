@@ -68,6 +68,8 @@ $plan.Mode = 'Local'
 
 **自有站点**。使用最初的 `$plan`。仅在房主确实拥有域名并打算配置 HTTPS 时使用自己的来源。`Join` 可选，开启玩家申请与下载页。`DeviceGate` 也可选，须同时准备 Access、Entry 和新密钥，缺项时不要开放联机。
 
+内外网同服仍选 `Https`，保持站点域名和签名身份。默认走 WSS。房主明确选择在可信局域网用未加密的游戏连接且开启 `DeviceGate` 时，才按[可信内网直连](entry.md#可信内网直连)构建、核验并一起分发 Direct 和 Entry。不得把主域名改成私网地址、自动放宽防火墙或另发无域名房间包。分别记录内外网的实际入服与重连结果，缺少真机时标明验证范围。
+
 ```powershell
 $plan.Mode = 'Https'
 $plan.SiteOrigin = 'https://play.example.com'

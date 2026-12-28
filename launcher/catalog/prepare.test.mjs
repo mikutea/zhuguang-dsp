@@ -8,7 +8,7 @@ import test from 'node:test'
 import { Api, BepInEx, Nebula } from '../../server/addons/catalog.ts'
 import { buildProfile, unzip, zip } from '../../server/addons/archive.ts'
 import { sha } from '../../server/addons/files.ts'
-import { checkedOrigin, prepare, previewDistribution, releaseFiles, verifyFeed, writeRelease } from './prepare.mjs'
+import { checkedOrigin, checkRoutePair, prepare, previewDistribution, releaseFiles, verifyFeed, writeRelease } from './prepare.mjs'
 
 const cli = resolve(import.meta.dirname, '../../scripts/build-launcher.mjs')
 const cliCall = (...args) => spawnSync(process.execPath, ['--import', 'tsx', cli, ...args], {
@@ -28,6 +28,16 @@ function inert(label, native = false) {
   if (!native) bytes.writeUInt32LE(1, 88 + 96 + 14 * 8)
   bytes.write(label, 360)
   return bytes
+}
+
+function entryFixture(origin, legacy = false) {
+  const slot = sha(Buffer.from(origin)).slice(0, 24)
+  const layout = legacy ? [] : ['sites', slot]
+  return Buffer.concat([
+    inert('entry'),
+    Buffer.from('\x01\x00\x12net.zhuguang.entry\x0eZhuguang Entry\x051.2.3\x00\x00'),
+    Buffer.from(['ZhuguangLauncher', ...layout, 'entry.ref', origin].join('\0'), 'utf16le')
+  ])
 }
 
 async function fixture(t, realBepInEx) {
@@ -78,7 +88,7 @@ async function fixture(t, realBepInEx) {
   const extra = packages.at(-1)
   const rules = {
     directVersion: '1.0.2',
-    entry: { file: 'ZhuguangEntry.dll', sha256: sha(inert('entry')), version: '1.2.3' },
+    entry: { file: 'ZhuguangEntry.dll', sha256: sha(entryFixture(config.publicOrigin)), version: '1.2.3' },
     entries: [{
       id: extra.id, version: extra.version, archive: extra.sha256,
       patches: [{ file: 'SamplePreloader.dll', sha256: sha(inert('patch')) }],
@@ -88,7 +98,7 @@ async function fixture(t, realBepInEx) {
       }]
     }]
   }
-  await write('ZhuguangEntry.dll', inert('entry'))
+  await write('ZhuguangEntry.dll', entryFixture(config.publicOrigin))
   await write('SamplePreloader.dll', inert('patch'))
   await json('rules.json', rules)
   return {
@@ -165,6 +175,61 @@ test('operator-selected packages, Direct, Entry and approved variants pass the a
   assert.equal((await verifyFeed(selected, releaseFiles(selected, '1.0.0', Buffer.from('a')), stage)).length, 4)
   const check = cliCall('check', '--config', configFile, '--rules', rulesFile)
   assert.equal(check.status, 0, check.stderr)
+})
+
+test('a reviewed entry DLL must also match this origin, device folder and version', async t => {
+  const { config, rules, configFile, rulesFile, json, write } = await fixture(t)
+  const run = () => prepare(configFile, rulesFile)
+  for (const data of [
+    entryFixture(config.publicOrigin, true),
+    entryFixture('https://other.example.invalid:9443'),
+    entryFixture('https://room.example.invalid')
+  ]) {
+    await write(rules.entry.file, data)
+    await json('rules.json', { ...rules, entry: { ...rules.entry, sha256: sha(data) } })
+    await assert.rejects(run, /设备目录不匹配/)
+  }
+  await write(rules.entry.file, entryFixture(config.publicOrigin))
+  await json('rules.json', { ...rules, entry: { ...rules.entry, version: '1.2.2' } })
+  await assert.rejects(run, /版本与 ZhuguangEntry\.dll 不一致/)
+  await json('rules.json', rules)
+  await run()
+})
+
+test('an optional LAN pair is tied to one origin, route and pair of reviewed plug-ins', async t => {
+  const { root, config, configFile, rulesFile, rules, json, write } = await fixture(t)
+  const slot = sha(Buffer.from(config.publicOrigin)).slice(0, 24)
+  const marker = value => Buffer.from('zhuguang-lan-v1:' + slot + ':' + value + '!', 'utf16le')
+  const route = marker('a'.repeat(64))
+  const attribute = (id, name) => Buffer.from('\x01\x00' + String.fromCharCode(id.length) + id +
+    String.fromCharCode(name.length) + name + '\x051.1.0\x00\x00')
+  const direct = Buffer.concat([inert('direct'), attribute('org.zhuguang.dsp.direct', 'Zhuguang Direct'), route])
+  const entry = Buffer.concat([entryFixture(config.publicOrigin),
+    attribute('net.zhuguang.entry', 'Zhuguang Entry'), route])
+  const pair = (a, b, version, origin = config.publicOrigin) => checkRoutePair(a, b, origin, version)
+  assert.equal(pair(direct, entry), '1.1.0')
+  assert.throws(() => pair(direct, entry, '1.0.2'), /清单版本/)
+  assert.throws(() => pair(direct, entry, undefined, 'https://room.example.invalid'), /不属于/)
+  assert.throws(() => pair(direct, undefined), /一起编译/)
+  assert.throws(() => pair(inert('old'), entry), /一起编译/)
+  assert.throws(() => pair(direct, marker('b'.repeat(64))), /一起编译/)
+  assert.throws(() => pair(direct, Buffer.concat([entry, marker('b'.repeat(64))])), /标识无效/)
+  assert.throws(() => pair(direct, marker('short')), /标识无效/)
+  assert.throws(() => pair(direct, route), /清单版本/)
+  const items = await unzip(await readFile(join(root, 'direct.zip')), 12 * 1024 * 1024)
+  items.set('BepInEx/plugins/ZhuguangDirect/ZhuguangDirect.dll', direct)
+  const archive = await zip(Object.fromEntries(items))
+  await write('direct.zip', archive)
+  await json('config.json', { ...config, directSha256: sha(archive) })
+  await assert.rejects(() => prepare(configFile, rulesFile), /一起编译/)
+  await write(rules.entry.file, entry)
+  await json('rules.json', { ...rules, directVersion: undefined,
+    entry: { ...rules.entry, version: '1.1.0', sha256: sha(entry) } })
+  const { assets } = await prepare(configFile, rulesFile)
+  const published = JSON.parse(assets.get('catalog.json'))
+  assert.equal(published.directVersion, '1.1.0')
+  assert.equal(published.entry.version, '1.1.0')
+  assert.doesNotMatch(JSON.stringify(published), /zhuguang-lan-/)
 })
 
 test('mismatches, duplicate identities, unknown rules and untrusted bytes fail closed', async t => {

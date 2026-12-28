@@ -13,13 +13,15 @@ using WebSocketSharp;
 
 // The plug-in ID is a compatibility identifier, never a network address.
 // A build handles one exact origin. Other rooms use Nebula's original logic.
-[BepInPlugin(Id, "Zhuguang Direct", "1.0.2")]
+[BepInPlugin(Id, "Zhuguang Direct", GateSite.DirectVersion)]
 [BepInDependency("dsp.nebula-multiplayer", BepInDependency.DependencyFlags.HardDependency)]
 public sealed class ZhuguangDirect : BaseUnityPlugin
 {
     private const string Id = "org.zhuguang.dsp.direct";
     private static readonly Uri Site = new Uri(GateSite.Origin);
     [ThreadStatic] private static string pending;
+    [ThreadStatic] private static bool localRequested;
+    [ThreadStatic] private static WebSocket selected;
     private static ManualLogSource log;
     private static bool ready;
     private Harmony hooks;
@@ -51,6 +53,7 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
     private void OnDestroy()
     {
         ready = false;
+        ScopeLocal(null);
         AdvisorMemory.Reset();
         if (hooks != null) hooks.UnpatchSelf();
     }
@@ -61,6 +64,33 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
             string.Equals((host ?? "").Trim(), Site.DnsSafeHost, StringComparison.OrdinalIgnoreCase);
     }
 
+    // Entry owns the scope, from the exact site join through its finalizer.
+    // A standalone Direct plug-in never chooses an unencrypted transport.
+    public static void ScopeLocal(string route)
+    {
+        localRequested = !string.IsNullOrEmpty(route) && route == GateSite.RouteId;
+        selected = null;
+    }
+
+    public static bool SelectedLocal(Uri uri, string route)
+    {
+        return selected != null && object.ReferenceEquals(selected.Url, uri) &&
+            route == GateSite.RouteId && uri.Scheme == "ws" &&
+            uri.HostNameType == UriHostNameType.IPv4 && uri.Host == GateSite.RoomAddress &&
+            uri.Port == GateSite.RoomPort && uri.PathAndQuery == "/socket" &&
+            uri.UserInfo == "" && uri.Fragment == "";
+    }
+
+    internal static IPEndPoint LocalTarget(string password, Func<IPEndPoint> resolve)
+    {
+        bool requested = localRequested;
+        localRequested = false;
+        if (!requested || password != string.Empty) return null;
+        var local = resolve();
+        return local != null && local.Address.ToString() == GateSite.RoomAddress &&
+            local.Port == GateSite.RoomPort && TrustedLan.IsPrivate(local.Address) ? local : null;
+    }
+
     private static bool Connect(string __0, int __2, bool __3, string __4, ref bool __result)
     {
         if (!Handles(__0, __2, __3)) return true;
@@ -69,11 +99,13 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
         try
         {
             if (!ready || pending != null) throw new InvalidOperationException();
-            var address = Dns.GetHostAddresses(Site.DnsSafeHost)
-                .First(ip => ip.AddressFamily == AddressFamily.InterNetwork);
-            var target = new IPEndPoint(address, Site.Port);
-            var client = new Client(target, "wss", __4);
-            pending = "wss://" + target + "/socket";
+            var local = LocalTarget(__4, () => TrustedLan.Select(
+                GateSite.RoomAddress, GateSite.RoomPort, GateSite.AdapterHash));
+            var target = local ?? new IPEndPoint(Dns.GetHostAddresses(Site.DnsSafeHost)
+                .First(ip => ip.AddressFamily == AddressFamily.InterNetwork), Site.Port);
+            var protocol = local == null ? "wss" : "ws";
+            var client = new Client(target, protocol, __4);
+            pending = protocol + "://" + target + "/socket";
             try
             {
                 Multiplayer.JoinGame(client);
@@ -83,6 +115,7 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
             finally
             {
                 pending = null;
+                selected = null;
                 var settings = NebulaModel.Config.Options;
                 if (settings.RememberLastIP && settings.LastIP != Site.DnsSafeHost)
                 {
@@ -93,9 +126,9 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
         }
         catch (Exception e)
         {
-            log.LogError("Cannot open verified WSS connection (" + e.GetType().Name + ")");
+            log.LogError("Cannot open the selected game connection (" + e.GetType().Name + ")");
         }
-        // Never fall back to the plain socket after a failure on the selected site.
+        // Do not retry an attempted join on another transport.
         return false;
     }
 
@@ -105,7 +138,8 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
         if (__state)
         {
             pending = null;
-            __0 = "wss://" + Site.Authority + "/socket";
+            if (__0.StartsWith("wss://", StringComparison.Ordinal))
+                __0 = "wss://" + Site.Authority + "/socket";
         }
     }
 
@@ -113,6 +147,11 @@ public sealed class ZhuguangDirect : BaseUnityPlugin
     {
         if (!__state) return;
         __instance.EnableRedirection = false;
+        if (__instance.Url.Scheme == "ws")
+        {
+            selected = __instance;
+            return;
+        }
         var ssl = __instance.SslConfiguration;
         ssl.TargetHost = Site.DnsSafeHost;
         ssl.EnabledSslProtocols = SslProtocols.Tls12;

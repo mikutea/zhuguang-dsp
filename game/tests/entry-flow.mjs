@@ -35,8 +35,9 @@ for(const file of await readdir(approved)) {
 }
 const cat=await readFile(join(dir,'catalog.json'))
 const inert=randomBytes(128)
+const {version}=JSON.parse(await readFile(new URL('../../package.json', import.meta.url),'utf8'))
 await writeFile(join(dir,'launcher.zip'),inert)
-await writeFile(join(dir,'release.json'),JSON.stringify({version:'1.6.0',size:inert.length,sha256:sha(inert),catalog:sha(cat)}))
+await writeFile(join(dir,'release.json'),JSON.stringify({version,size:inert.length,sha256:sha(inert),catalog:sha(cat)}))
 const fixed='BepInEx/plugins/ZhuguangDirect/ZhuguangDirect.dll'
 const bytes=await zip({[fixed]:await readFile(join(source,'client-packages/Dyson-Zhuguang',fixed))})
 const selected=await catalog(join(source,'config/mod-lock.json'))
@@ -98,7 +99,7 @@ try {
   assert.match(end.value??'',/^PASS/)
   console.log(end.value)
   assert.equal((await exited)[0],0)
-  console.log('PASS full chain from native 1.6.0, signed add-ons and device to real server-side admission')
+  console.log('PASS native checks, '+version+' feed, signed add-ons, device and server-side admission')
 } finally {
   if(child&&!child.stdin.destroyed&&!child.stdin.writableEnded)child.stdin.end('cancel\n')
   if(exited) await exited

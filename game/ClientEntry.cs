@@ -5,15 +5,20 @@ using HarmonyLib;
 using NebulaModel.Utils;
 using WebSocketSharp;
 
-[BepInPlugin(Id,"Zhuguang Entry","1.0.0")]
+[BepInPlugin(Id,"Zhuguang Entry",GateSite.EntryVersion)]
 [BepInDependency("dsp.nebula-multiplayer", BepInDependency.DependencyFlags.HardDependency)]
 [BepInDependency(Direct, BepInDependency.DependencyFlags.HardDependency)]
-public sealed class ZhuguangEntry : BaseUnityPlugin
+public sealed partial class ZhuguangEntry : BaseUnityPlugin
 {
     private const string Id = "net.zhuguang.entry";
     private const string Direct = "org.zhuguang.dsp.direct";
     private static readonly Uri Site = new Uri(GateSite.Origin);
     [ThreadStatic] private static bool joining;
+
+    // Only a paired, opt-in build links the local route. An ordinary site
+    // has no dependency on additional Direct APIs.
+    static partial void ScopeLocal(bool active);
+    static partial void MatchLocal(Uri uri, ref bool allowed);
 
     private void Awake()
     {
@@ -39,9 +44,14 @@ public sealed class ZhuguangEntry : BaseUnityPlugin
         joining = !__3 && (__2 == 8469 || __2 == Site.Port) &&
             string.Equals((__0 ?? "").Trim(),Site.DnsSafeHost,StringComparison.OrdinalIgnoreCase);
         if (joining) __4 = string.Empty;
+        ScopeLocal(joining);
     }
 
-    internal static void Clear() { joining = false; }
+    internal static void Clear()
+    {
+        joining = false;
+        ScopeLocal(false);
+    }
 
     internal static bool Matches(Uri uri)
     {
@@ -49,14 +59,28 @@ public sealed class ZhuguangEntry : BaseUnityPlugin
             uri.PathAndQuery != "/socket" || uri.Fragment != "") return false;
         if (uri.Scheme == "wss")
             return uri.Port == Site.Port && uri.DnsSafeHost.Equals(Site.DnsSafeHost,StringComparison.OrdinalIgnoreCase);
-        return false;
+        bool allowed = false;
+        MatchLocal(uri, ref allowed);
+        return allowed;
+    }
+
+    internal static string DeviceFolder(string local)
+    {
+        if (string.IsNullOrEmpty(local) || !Path.IsPathRooted(local)) throw new InvalidDataException();
+        // Keep this layout in sync with Invite.SiteFolder. A legacy root reference
+        // may belong to a different invitation and is never a fallback.
+        string folder = Path.Combine(local, "ZhuguangLauncher", "sites", GateSite.Slot);
+        for (var part = new DirectoryInfo(folder); part != null; part = part.Parent)
+            if (part.Exists && (part.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidDataException();
+        return folder;
     }
 
     private static void Authenticate(WebSocket __instance)
     {
         if (!joining) return;
         if (!Matches(__instance.Url)) return;
-        joining = false;
+        Clear();
         __instance.Log.Level = LogLevel.Warn;
         __instance.EnableRedirection = false;
         string name, proof;
@@ -64,7 +88,7 @@ public sealed class ZhuguangEntry : BaseUnityPlugin
         {
             byte[] cert;
             using (var identity = CryptoUtils.GetOrCreateUserCert()) cert = CryptoUtils.GetPublicKey(identity);
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ZhuguangLauncher", "sites", GateSite.Slot);
+            var folder = DeviceFolder(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
             ClientProof.Create(folder,GateSite.Origin,cert,out name,out proof);
         }
         catch

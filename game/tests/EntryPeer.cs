@@ -49,6 +49,67 @@ public sealed class EntryPeer : WebSocketBehavior
     {
         if(!value) throw new Exception(message);
     }
+
+    // Drive the real client pair and WebSocket constructors without dialing
+    // the fixture's synthetic address. The admission exchange below is loopback.
+    private static void CheckRoutes(Assembly client, Uri site, Type scope)
+    {
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
+        var binding=client.GetType("GateSite",true);
+        var id=binding.GetField("RouteId",flags);
+        if(id==null || string.IsNullOrEmpty((string)id.GetRawConstantValue())) return;
+        var file=Path.Combine(Path.GetDirectoryName(client.Location),"ZhuguangDirect.dll");
+        var direct=Assembly.LoadFrom(file).GetType("ZhuguangDirect",true);
+        var pending=direct.GetField("pending",flags);
+        var address=IPAddress.Parse((string)binding.GetField("RoomAddress",flags).GetRawConstantValue());
+        var target=new IPEndPoint(address,(int)binding.GetField("RoomPort",flags).GetRawConstantValue());
+        int probes=0;
+        Func<IPEndPoint> found=delegate { ++probes; return target; };
+        Func<IPEndPoint> missing=delegate { ++probes; return null; };
+        Action enter=delegate { Call(scope,"Enter",site.Host,8469,false,"discard"); };
+        Require((bool)Call(direct,"Handles",site.Host,8469,false) &&
+            !(bool)Call(direct,"Handles",address.ToString(),8469,true) &&
+            !(bool)Call(direct,"Handles","other.example.invalid",8469,false) &&
+            !(bool)Call(direct,"Handles",site.Host,8468,false),"site join boundary");
+        Require(Call(direct,"LocalTarget","",found)==null && probes==0,"unarmed Direct");
+        enter();
+        Require(Call(direct,"LocalTarget","password",found)==null && probes==0,"password denied");
+        Call(scope,"Clear");
+        enter();
+        Require(Call(direct,"LocalTarget","",missing)==null && probes==1,"absent route");
+        var secure="wss://"+site.Authority+"/socket";
+        pending.SetValue(null,"wss://203.0.113.10:"+site.Port+"/socket");
+        object[] external={pending.GetValue(null),false};
+        Call(direct,"UseServerName",external);
+        Require((bool)external[1] && (string)external[0]==secure,"public TLS name restored");
+        using(var wss=new WebSocket(secure))
+        {
+            Call(direct,"ConfigureTls",wss,true);
+            Require(!wss.EnableRedirection && wss.SslConfiguration.TargetHost==site.DnsSafeHost &&
+                wss.SslConfiguration.ServerCertificateValidationCallback!=null &&
+                (bool)Call(scope,"Matches",wss.Url),"public route");
+        }
+        Call(scope,"Clear");
+        enter();
+        Require(target.Equals(Call(direct,"LocalTarget","",found)) &&
+            Call(direct,"LocalTarget","",found)==null && probes==2,"single LAN choice");
+        var url="ws://"+target+"/socket";
+        Require(!(bool)Call(scope,"Matches",new Uri(url)),"unselected URL");
+        pending.SetValue(null,url);
+        object[] local={url,false};
+        Call(direct,"UseServerName",local);
+        Require((bool)local[1] && (string)local[0]==url,"no LAN rewrite");
+        using(var ws=new WebSocket(url))
+        using(var other=new WebSocket(url))
+        {
+            Call(direct,"ConfigureTls",ws,true);
+            Require(!ws.EnableRedirection && (bool)Call(scope,"Matches",ws.Url) &&
+                !(bool)Call(scope,"Matches",other.Url),"only the selected LAN socket");
+            Call(scope,"Clear");
+            Require(!(bool)Call(scope,"Matches",ws.Url),"LAN scope cleared");
+        }
+        Console.WriteLine("PASS site-only LAN selection, no password, single socket and WSS fallback");
+    }
     private static void Verify(string[] args)
     {
         const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
@@ -65,6 +126,10 @@ public sealed class EntryPeer : WebSocketBehavior
         var native=client.GetType("ClientProof",true);
         var scope=client.GetType("ZhuguangEntry",true);
         var site=new Uri((string)client.GetType("GateSite",true).GetField("Origin",flags).GetRawConstantValue());
+        Require(site.GetLeftPart(UriPartial.Authority)=="https://example.invalid","fixture origin");
+        var referenceHome=(string)Call(scope,"DeviceFolder",args[4]);
+        Require(File.Exists(Path.Combine(referenceHome,"entry.ref")) &&
+            !File.Exists(Path.Combine(args[4],"ZhuguangLauncher","entry.ref")),"site-specific device reference");
         object[] target={site.Host,8469,false,"example-password"};
         Call(scope,"Enter",target);
         Require((string)target[3]=="" && (bool)Call(scope,"Matches",new Uri("wss://"+site.Authority+"/socket")) &&
@@ -76,6 +141,7 @@ public sealed class EntryPeer : WebSocketBehavior
         target=new object[]{"elsewhere.invalid",8469,false,"example-password"};
         Call(scope,"Enter",target);
         Require((string)target[3]=="example-password","unrelated rooms are untouched");
+        CheckRoutes(client,site,scope);
         var first=new Harmony("example.test.full.access");
         Call(Guard,"Install",first);
         var local=new TcpListener(IPAddress.Loopback,0);
@@ -96,7 +162,7 @@ public sealed class EntryPeer : WebSocketBehavior
             var revoked=args[5]=="revoked";
             for(int pass=0;pass<2;pass++)
             {
-                object[] input={args[4],"https://example.invalid",Player,null,null};
+                object[] input={referenceHome,site.GetLeftPart(UriPartial.Authority),Player,null,null};
                 Call(native,"Create",input);
                 var name=(string)input[3]; var proof=(string)input[4];
                 using(var one=Connect(url,name,proof))

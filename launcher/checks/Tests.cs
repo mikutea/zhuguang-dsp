@@ -280,8 +280,12 @@ internal static class Tests
                                 await Wait(button, label);
                                 await site!.ExecuteScriptAsync(button + ".click()");
                             }
-                            await site!.ExecuteScriptAsync("document.querySelector('#invite').value=" + JsonSerializer.Serialize(invitation));
-                            await Tap("同步并启动");
+                            Check(await site!.ExecuteScriptAsync("document.querySelector('.launch-slot input[type=checkbox]')?.checked") == "false", "auto launch defaults off");
+                            await site.ExecuteScriptAsync("document.querySelector('#invite').value=" + JsonSerializer.Serialize(invitation));
+                            await Tap("仅同步模组");
+                            await Wait("document.body.innerText.includes('准备启动')", "sync only");
+                            Check(firstUse.Starts == 0 && firstUse.Inspect().Kind == "missing", "no automatic launch or install");
+                            await Tap("开始游戏");
                             await Wait("document.querySelector('dialog.bootstrap-consent[open]')", "consent");
                             Check(firstUse.Inspect().Kind == "missing", "installed before acceptance");
                             await Task.Delay(270);

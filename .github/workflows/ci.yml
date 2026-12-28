@@ -30,6 +30,9 @@ jobs:
       - name: Check private advisor history with synthetic game sessions
         shell: powershell
         run: .\game\tests\AdvisorChecks.ps1
+      - name: Check optional site routing with synthetic interfaces and loopback
+        shell: powershell
+        run: .\game\tests\LanChecks.ps1
       - name: Verify installer on Windows PowerShell
         shell: powershell
         run: .\scripts\windows\test-local.ps1

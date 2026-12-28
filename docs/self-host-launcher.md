@@ -73,11 +73,12 @@ Direct 归档须按控制台的格式包含 `Dyson-Zhuguang.r2z` 和 `BepInEx/pl
 ```powershell
 $config = 'C:\DysonPrivate\launcher.local.json'
 $argsForFeed = @('--config', $config)
+# 启用个人验证时，先准备下方规则文件，再连同 --rules 一起检查。
 node --import tsx scripts/build-launcher.mjs check @argsForFeed
 if ($LASTEXITCODE) { throw 'Check the client lock, Direct ZIP and optional rules.' }
 ```
 
-`check` 使用一次性测试密钥和占位归档，在临时目录调用控制台的实际分发逻辑，检查包身份、源 ZIP 摘要、客户端文件、签名和下载内容。它不会启动 Web 服务，也不会写正式发行目录。它无法判断自己编译的插件是否用了正确域名或能在目标游戏版本中加载。
+`check` 使用一次性测试密钥和占位归档，在临时目录调用控制台的实际分发逻辑，检查包身份、源 ZIP 摘要、客户端文件、签名和下载内容。它不会启动 Web 服务，也不会写正式发行目录。仍需用目标游戏和两端网络实际验证加载、证书和进房。
 
 ### 右上角的顾问指导
 
@@ -89,7 +90,13 @@ if ($LASTEXITCODE) { throw 'Check the client lock, Direct ZIP and optional rules
 
 普通的 BepInEx、Nebula 和 API 组合不需要规则文件。使用设备验证时，为同一站点编译 `ZhuguangEntry.dll`，在私有规则中提供其文件名、版本及核准的文件摘要，同时部署对应的服务端验证插件和验证服务。启用设备验证后，模组下载需要验证会话。只部署其中一端会导致同步失败。只启用 Direct 时不要启用设备验证服务。
 
-下例每一项都可以单独省略。使用本版直连插件时，在匹配的新版控制台上将 `directVersion` 设成 `1.0.2`。未指定时沿用原有 `1.0.0` 包标签。变更版本标签不会替代对新版 DLL、整个直连包和签名清单的核验。`packages` 用于从包含多个版本或服务端专用包的锁文件中明确选择客户端 ZIP 文件名。省略时对锁文件中的所有包执行客户端预检。`entries` 仅用于确需额外规则的模组。文件路径从规则 JSON 所在目录解析。
+启用个人验证时，`entry.version` 应填写编译出的插件版本。即使版本号相同，旧缓存中的 DLL 也可能指向其他站点或旧目录。构建工具在校验摘要后还会检查站点标识、设备目录与插件版本。若检查未通过，用当前站点的规范 HTTPS 来源重新运行 `game/Build.ps1`，审核新摘要后再打包。请勿单独修改版本标签或指导玩家手工搬运设备文件。
+
+下例为默认 WSS 构建，`directVersion` 为 `1.0.2`，`entry.version` 为 `1.0.0`。不开启个人验证时可以省略 `entry`。未指定普通 Direct 版本时沿用原有 `1.0.0` 包标签。
+
+启用[可信内网直连](entry.md#可信内网直连)后，必须提供同批编译的 Direct 和 Entry。将下例中的 `directVersion` 与 `entry.version` 都改为 `1.1.0`，重新核对 Direct ZIP 和 Entry DLL 的摘要。预检必须带上 `--rules`。缺少其中一个插件、站点或线路不符、版本不匹配时会拒绝打包。内网参数仅在房主本机编译时提供，不写入站点配置和邀请。
+
+`packages` 用于从包含多个版本或服务端专用包的锁文件中明确选择客户端 ZIP 文件名。省略时对锁文件中的所有包执行客户端预检。`entries` 仅用于确需额外规则的模组。文件路径从规则 JSON 所在目录解析。
 
 ```json
 {

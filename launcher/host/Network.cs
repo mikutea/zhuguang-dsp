@@ -185,7 +185,7 @@ internal sealed partial class Feed(Invite invite, HttpClient http)
 
 // The complete invitation stays inside the native host after enrollment.
 // The file is encrypted with the current Windows user's DPAPI key.
-internal sealed record Preferences(string Invitation, bool AutoLaunch, bool Hold = false, bool AutoUpdate = true);
+internal sealed record Preferences(string Invitation, bool AutoLaunch = false, bool Hold = false, bool AutoUpdate = true);
 internal sealed class SettingsStore(string root)
 {
     private static readonly byte[] Entropy = "Zhuguang:Player:1"u8.ToArray();

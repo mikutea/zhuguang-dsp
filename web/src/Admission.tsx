@@ -290,7 +290,7 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
           <>
             <p className="admission-warning">个人邀请只显示这一次。请先保存，切勿转发。也可长按或选中文字手动复制。</p>
             <CopyField label="个人邀请" value={claim} />
-            <p>粘贴到逐光启动器的「专属邀请」，点击「同步并启动」。</p>
+            <p>粘贴到逐光启动器的「专属邀请」，点「仅同步模组」，准备好后点「开始游戏」。</p>
             <p>请在游戏电脑上打开逐光 1.5.0 或新版。首次同步会绑定这台设备，加入时密码留空。</p>
             <div className="admission-saved" data-confirm={confirmClose}>
               {confirmClose && <>

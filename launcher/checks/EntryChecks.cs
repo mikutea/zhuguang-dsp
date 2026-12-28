@@ -47,6 +47,11 @@ internal static class EntryChecks
         if (Invite.TrustedOrigin != "https://example.invalid" || local.Host != "127.0.0.1" ||
             local.Scheme != "http" || local.AbsolutePath != "/" || local.Port <= 1024 ||
             !string.IsNullOrEmpty(local.UserInfo) || Directory.Exists(home)) throw new InvalidDataException();
+        // Pass an empty local-app-data root through the same resolution used by
+        // the real launcher. The game must independently find this exact slot.
+        string legacy = Path.Join(home, "ZhuguangLauncher", "entry.ref");
+        var firstHome = Invite.SiteFolder(Path.Join(home, "first-install"), Invite.TrustedOrigin);
+        home = Invite.SiteFolder(home, Invite.TrustedOrigin);
         var input = Console.ReadLine() ?? throw new InvalidDataException();
         var invite = Invite.Parse(input);
         var keyName = Device.Prefix + Device.KeySlot(invite);
@@ -57,6 +62,18 @@ internal static class EntryChecks
         var coordinator = new Coordinator(home,null,http,game,_ => {});
         try
         {
+            // Simulate a reinstall with the same Windows key and invitation.
+            // Never move, delete or read the user's actual launcher directory.
+            using var initialHttp = new HttpClient(new Local(local));
+            var initial = new Coordinator(firstHome, null, initialHttp, new Game(), _ => {});
+            await initial.Handle(new("ready"));
+            await initial.Handle(new("setup",input,true,false));
+            if (!initial.State.DeviceBound || !Device.Matches(firstHome, invite))
+                throw new InvalidDataException("first install");
+            var expected = File.ReadAllText(Path.Join(firstHome, "entry.ref"));
+            Device.Detach(firstHome);
+            if (!CngKey.Exists(keyName) || Directory.Exists(home)) throw new InvalidDataException("fresh profile");
+
             await coordinator.Handle(new("ready"));
             await coordinator.Handle(new("setup",input,true,false));
             var packets = coordinator.State.Mods.Length + 2; // Direct and Entry are separate.
@@ -64,15 +81,19 @@ internal static class EntryChecks
                 coordinator.State.Mods.Length < 3 || game.Launched != 1 || handler.Packages != packets)
                 throw new InvalidOperationException("entry: "+coordinator.State.Message+" / count "+handler.Packages);
             var reference = File.ReadAllText(Path.Join(home,"entry.ref"));
-            if (reference.Contains(invite.Token) || reference.Length != 108) throw new InvalidDataException();
+            if (reference != expected || reference.Contains(invite.Token) || reference.Length != 108 || File.Exists(legacy))
+                throw new InvalidDataException("unexpected device reference");
             if (new SettingsStore(home).Read()?.Invitation != input) throw new InvalidDataException();
             using(var key = Device.Open(Device.KeySlot(invite)))
             {
                 if (key.IsMachineKey || key.ExportPolicy != CngExportPolicies.None) throw new InvalidDataException();
             }
             await coordinator.Tick();
+            Device.Detach(home);
+            if (Device.Matches(home, invite)) throw new InvalidDataException("missing reference");
             await coordinator.Handle(new("sync"));
             if (handler.Packages != packets || coordinator.State.Phase != "ready"
+                || File.Exists(legacy) || !Device.Matches(home, invite)
                 || File.ReadAllText(Path.Join(home,"entry.ref")) != reference)
                 throw new InvalidOperationException("entry repeat: "+coordinator.State.Message);
             var before = handler.DeviceCalls;
@@ -84,7 +105,7 @@ internal static class EntryChecks
                 handler.DeviceCalls != before || handler.Packages != packets || game.Launched != 1 ||
                 File.ReadAllText(Path.Join(home,"entry.ref")) != reference) throw new InvalidDataException("inspection");
             await coordinator.Handle(new("closePreflight"));
-            Console.WriteLine($"PASS bound, real feed {packets} signed packages, protected key, read-only inspection, repeat without downloads");
+            Console.WriteLine($"PASS same-key reinstall, missing reference repaired, {packets} signed packages, read-only inspection, repeat without downloads");
             if (await Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromMinutes(3)) != "finish")
                 throw new InvalidDataException();
             await coordinator.Handle(new("preflight"));

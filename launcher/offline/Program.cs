@@ -87,6 +87,9 @@ internal static class Tests
             return report;
         }
 
+        Require(!app.State.AutoLaunch && app.State.AutoUpdate, "first run must require an explicit launch");
+        Require(JsonSerializer.Deserialize<Preferences>("{\"Invitation\":\"test\"}") is { AutoLaunch: false, AutoUpdate: true },
+            "missing preferences must not enable auto launch");
         var first = await Inspect();
         Require(app.State.Phase == "setup" && Status(first, "个人邀请") == "尚未绑定"
             && Status(first, "联机引导") == "尚未安装" && !Directory.EnumerateFileSystemEntries(root).Any(), "first-run inspection");
@@ -95,8 +98,20 @@ internal static class Tests
         game.Kind = "unavailable";
         Require(Status(await Inspect(), "Steam 游戏") == "未能确认", "unavailable Steam");
         game.Kind = "ready";
-        await app.Handle(new("setup", server.Invitation, false));
+        await app.Handle(new("setup", server.Invitation));
         Require(app.State.Phase == "ready" && app.State.DeviceBound && game.Starts == 0 && server.Downloads == 5, "setup");
+        Require(settings.Read() is { AutoLaunch: false, AutoUpdate: true }, "sync only by default");
+        var requests = server.Manifests;
+        var reopened = await Open();
+        for (int i = 0; i < 6; i++) await reopened.Tick();
+        Require(reopened.State is { Phase: "ready", Seconds: 0, AutoLaunch: false } && game.Starts == 0
+            && server.Manifests == requests, "cold start must wait for the player");
+        await reopened.Handle(new("settings", AutoLaunch: true));
+        reopened = await Open();
+        Require(reopened.State is { Phase: "countdown", Seconds: 5, AutoLaunch: true }, "explicit opt-in must survive restart");
+        await reopened.Handle(new("settings", AutoLaunch: false));
+        Require(reopened.State is { Phase: "ready", Seconds: 0 } && !settings.Read()!.AutoLaunch, "opt-out must cancel countdown");
+        Console.WriteLine("PASS default sync only / idle cold start / explicit auto launch and cancellation");
         var current = app.ActiveFolder()!;
         var config = Path.Join(current, "BepInEx", "config", "nebula.cfg");
         var ok = await Inspect();

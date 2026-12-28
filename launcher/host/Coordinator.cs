@@ -17,7 +17,7 @@ internal sealed record View
     public JoinReport? Preflight { get; init; }
     public GameStatus? Installation { get; init; }
     public string Profile { get; init; } = "";
-    public bool AutoLaunch { get; init; } = true;
+    public bool AutoLaunch { get; init; }
     public bool HasProfile { get; init; }
     public bool CanRollback { get; init; }
     public int Seconds { get; init; }
