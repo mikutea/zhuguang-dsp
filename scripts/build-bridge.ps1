@@ -13,14 +13,14 @@ $ErrorActionPreference = 'Stop'
 $source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\integrations\bridge'))
 $project = Join-Path $source 'DysonControlBridge.csproj'
 $tests = Join-Path $source 'protocol-tests\DysonControlBridge.ProtocolTests.csproj'
-$version = '0.1.7'
+$version = '0.1.8'
 Assert-DysonPath $GameRoot Directory
 Assert-DysonPath $OutputDirectory New
 Assert-DysonSeparate @($GameRoot, $OutputDirectory, $source)
 if ($GameRoot -match '[;$,]') { throw 'Use a game folder without MSBuild property separators.' }
 $props = ([xml][IO.File]::ReadAllText($project)).Project.PropertyGroup
 $plugin = [IO.File]::ReadAllText((Join-Path $source 'DysonControlBridgePlugin.cs'))
-if (!$plugin.Contains('public const string PluginVersion = "0.1.7";') -or
+if (!$plugin.Contains('public const string PluginVersion = "0.1.8";') -or
     $props.Version -cne $version -or $props.InformationalVersion -cne $version -or
     $props.AssemblyVersion -cne "$version.0" -or $props.FileVersion -cne "$version.0") {
     throw 'Unexpected Bridge source or assembly version. Panel and Bridge versions are independent.'

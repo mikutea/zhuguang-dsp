@@ -40,7 +40,9 @@ if ($LASTEXITCODE) { throw 'Check configuration first.' }
 & .\scripts\build-bridge.ps1 -GameRoot $game -OutputDirectory $build
 ```
 
-构建脚本用本机 SDK 运行协议测试，读取九个本地程序集作为编译引用，仅导出 `DysonControlBridge.dll` 和 `bridge-manifest.json`。面板和插件独立编号，Bridge 保持 `0.1.7`。清单列出文件长度、版本和 SHA-256。它不能证明下载来的 DLL 可信。请用自己从审核源码构建的结果，确认 DLL 摘要和清单及构建输出相符。更新游戏、BepInEx 或 Nebula 后应在隔离副本重新构建并验收。
+构建脚本用本机 SDK 运行协议测试，读取九个本地程序集作为编译引用，仅导出 `DysonControlBridge.dll` 和 `bridge-manifest.json`。面板和插件独立编号，此版 Bridge 为 `0.1.8`。清单列出文件长度、版本和 SHA-256。它不能证明下载来的 DLL 可信。请用自己从审核源码构建的结果，确认 DLL 摘要和清单及构建输出相符。更新游戏、BepInEx 或 Nebula 后应在隔离副本重新构建并验收。
+
+管理后台的「玩家 → 在线玩家」每 5 秒更新连接延迟。Bridge 通过现有 WebSocket 连接测量 Ping 到 Pong 的往返时间，包含代理链路上实际应答点之前的耗时。它不能衡量游戏帧率或工厂同步耗时。旧版 Bridge、连接刚建立、没有应答或样本已满 15 秒时显示「—」。离开在线列表或隐藏页面就停止轮询。升级插件后需要游戏服下次启动才能采样。
 
 ```powershell
 $dll = Join-Path $build 'DysonControlBridge.dll'

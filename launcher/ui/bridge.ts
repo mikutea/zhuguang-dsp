@@ -9,7 +9,6 @@ export type Phase =
   | 'nickname'
   | 'updateChoice'
   | 'ready'
-  | 'countdown'
   | 'launching'
   | 'running'
   | 'error'
@@ -38,11 +37,11 @@ export type LauncherState = {
   availableVersion?: string
   updateChannel?: 'follow' | 'stable' | 'beta'
   hostChannel?: 'stable' | 'beta' | ''
-  autoLaunch: boolean
+  autoJoin: boolean
+  canAutoJoin: boolean
   autoUpdate: boolean
   hasProfile: boolean
   canRollback: boolean
-  seconds: number
   message: string
   completed: number
   total: number
@@ -57,11 +56,11 @@ export type Command =
   | { action: 'acceptUpdate' | 'skipUpdate' }
   | { action: 'saveNickname'; nickname: string }
   | { action: 'preflight' | 'closePreflight' }
-  | { action: 'ready' | 'rescan' | 'browse' | 'sync' | 'launch' | 'installLaunch' | 'cancel' | 'removeBootstrap' | 'rollback' | 'openFolder' | 'checkUpdate' | 'forget' | 'pause' | 'resume' }
-  | { action: 'setup'; invite: string; autoLaunch: boolean; importProfile: boolean }
+  | { action: 'ready' | 'rescan' | 'browse' | 'sync' | 'launch' | 'installLaunch' | 'cancel' | 'removeBootstrap' | 'rollback' | 'openFolder' | 'checkUpdate' | 'forget' }
+  | { action: 'setup'; invite: string; autoJoin: boolean; importProfile: boolean }
+  | { action: 'autoJoin'; autoJoin: boolean }
   | { action: 'updatePreference'; autoUpdate: boolean }
   | { action: 'updateChannel'; updateChannel: 'follow' | 'stable' | 'beta' }
-  | { action: 'settings'; autoLaunch: boolean }
 
 export type Send = (message: Command) => boolean
 
@@ -71,7 +70,7 @@ function webview() {
   return (window as Window & { chrome?: { webview?: WebView } }).chrome?.webview
 }
 
-// Only the native host starts work, owns the countdown and reports progress.
+// Only the native host starts work and reports progress.
 // A slow startup can be retried without replaying a previous user command.
 export function useLauncher() {
   const [state, setState] = useState<LauncherState>()

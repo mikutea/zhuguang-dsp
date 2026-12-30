@@ -14,7 +14,7 @@ $ErrorActionPreference='Stop'
 if (!$IsWindows) { throw 'Windows CNG required.' }
 $repo = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content (Join-Path $repo 'package.json') -Raw | ConvertFrom-Json).version
-if ($version -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$' -or
+if ($version -isnot [string] -or $version -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}\z' -or
     @($version.Split('.') | Where-Object { [int]$_ -gt 65534 }).Count) { throw 'Expected a stable version.' }
 $pin=(Get-Content (Join-Path $repo 'shared\update-key.json') -Raw | ConvertFrom-Json).spki
 $dir=Get-Item -LiteralPath $Artifacts -Force
@@ -28,6 +28,31 @@ $lines=@()
 function ConvertTo-ReleaseText([byte[]]$Value) {
     return [Convert]::ToBase64String($Value).TrimEnd('=').Replace('+','-').Replace('/','_')
 }
+function Assert-SiteVersion([string]$SequenceText, $Marker, [string]$Version) {
+    if ($Marker.schema -isnot [long] -or $Marker.schema -ne 2 -or
+        $Marker.kind -isnot [string] -or $Marker.kind -cne 'zhuguang-site-win-x64' -or
+        $Marker.version -isnot [string] -or $Marker.version -cne $Version -or
+        $Marker.buildVersion -isnot [string] -or
+        $Marker.buildVersion -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}\z') {
+        throw 'Invalid Site version or compatibility value.'
+    }
+    # Match launcher-build.mjs offline. The largest three-part value requires Int64.
+    [long]$serial=0
+    foreach ($part in $Marker.buildVersion.Split('.')) {
+        if ([int]$part -gt 65534) { throw 'Invalid Site compatibility value.' }
+        $serial=$serial*65535+[int]$part
+    }
+    $ledger=[Text.Json.JsonDocument]::Parse($SequenceText)
+    try {
+        $sequence=$ledger.RootElement
+        if (@($sequence.EnumerateObject()).Count -ne 3 -or
+            $sequence.GetProperty('schema').GetRawText() -cne '2' -or
+            $sequence.GetProperty('version').GetString() -cne $Version -or
+            $sequence.GetProperty('legacySerial').GetRawText() -cne "$serial") {
+            throw 'Site version or compatibility value does not match the release ledger.'
+        }
+    } finally { $ledger.Dispose() }
+}
 foreach ($label in $expected.Keys) {
     $name="Zhuguang-$label-$version-win-x64.zip"
     $asset=Get-Item -LiteralPath (Join-Path $dir.FullName $name) -Force
@@ -37,20 +62,14 @@ foreach ($label in $expected.Keys) {
     if ($sha -ine $expected[$label]) { throw "Unreviewed archive $label" }
     if ($label -eq 'Site') {
         # The signed archive digest covers both values. Do not change the stable manifest schema.
-        $sequence=Get-Content -LiteralPath (Join-Path $repo 'launcher\build-sequence.json') -Raw | ConvertFrom-Json
+        $sequenceText=Get-Content -LiteralPath (Join-Path $repo 'launcher\build-sequence.json') -Raw
         $zip=[IO.Compression.ZipFile]::OpenRead($asset.FullName)
         try {
             $markers=@($zip.Entries | Where-Object FullName -CEQ 'site-template.json')
             if ($markers.Count -ne 1 -or $markers[0].Length -gt 512) { throw 'Invalid Site marker.' }
             $reader=[IO.StreamReader]::new($markers[0].Open(),[Text.UTF8Encoding]::new($false,$true))
             try { $marker=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-            if ($sequence.schema -ne 1 -or $sequence.version -cne $version -or
-                $marker.schema -ne 2 -or $marker.kind -cne 'zhuguang-site-win-x64' -or
-                $marker.version -cne $version -or $marker.buildVersion -cne $sequence.buildVersion -or
-                $marker.buildVersion -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$' -or
-                @($marker.buildVersion.Split('.') | Where-Object { [int]$_ -gt 65534 }).Count) {
-                throw 'Site version or build does not match the release ledger.'
-            }
+            Assert-SiteVersion $sequenceText $marker $version
         } finally { $zip.Dispose() }
     }
     $items[$label.ToLowerInvariant()]=[ordered]@{name=$name;size=$asset.Length;sha256=$sha}

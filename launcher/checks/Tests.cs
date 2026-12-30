@@ -26,6 +26,9 @@ internal static class Tests
             return Task.CompletedTask;
         }
     }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsIconic(nint hwnd);
+
     sealed class NewGame : IManagedGame
     {
         private readonly ModSetup manager;
@@ -39,7 +42,8 @@ internal static class Tests
             File.WriteAllText(Path.Join(Folder, "DSPGAME.exe"), "inert fixture");
             manager = new ModSetup(Directory.CreateDirectory(Path.Join(root, "player")).FullName, Running);
         }
-        public bool Running() => false;
+        internal bool KeepRunning;
+        public bool Running() => KeepRunning && Starts > 0;
         public GameStatus Inspect() => manager.Inspect(Folder);
         public void Install(GameStatus approved) => manager.Install(Folder);
         public void Remove(GameStatus approved) => manager.Remove(Folder);
@@ -140,13 +144,15 @@ internal static class Tests
             Submit(new("ready"));
             Submit(new("installLaunch"));
             Check(clean.State.Phase == "setup" && cleanGame.Inspect().Kind == "missing", "no unsolicited setup");
-            Submit(new("setup", invitation, true, false));
+            Submit(new("setup", invitation));
+            Check(clean.State.Phase == "ready" && cleanGame.Starts == 0 && cleanGame.Inspect().Kind == "missing", "setup only syncs");
+            Submit(new("launch"));
             Check(clean.State is { Phase: "nickname", LaunchAfterNickname: true } && cleanGame.Starts == 0,
                 "ID before install: " + clean.State.Phase + " " + clean.State.Message);
             Submit(new("saveNickname", Nickname: "新玩家"));
             Check(clean.State.Phase == "consent" && cleanGame.Starts == 0 && cleanGame.Inspect().Kind == "missing", "opt in required");
             Submit(new("cancel"));
-            Check(!clean.State.AutoLaunch && cleanGame.Inspect().Kind == "missing" && clean.State.HasProfile, "decline");
+            Check(clean.State.Phase == "ready" && cleanGame.Inspect().Kind == "missing" && clean.State.HasProfile, "decline");
             Submit(new("installLaunch"));
             Check(cleanGame.Inspect().Kind == "missing", "declined ticket not replayable");
             Submit(new("launch"));
@@ -160,7 +166,7 @@ internal static class Tests
                 "confirmed isolated install: " + clean.State.Message);
             clean.Tick().GetAwaiter().GetResult();
             Submit(new("removeBootstrap"));
-            Check(!clean.State.AutoLaunch && cleanGame.Inspect().Kind == "missing" && clean.State.HasProfile, "removed, profile kept");
+            Check(clean.State.Phase == "ready" && cleanGame.Inspect().Kind == "missing" && clean.State.HasProfile, "removed, profile kept");
             Submit(new("launch"));
             Submit(new("installLaunch"));
             clean.Tick().GetAwaiter().GetResult();
@@ -178,9 +184,11 @@ internal static class Tests
             Check(first.State.Phase == "setup" && !first.State.HasProfile && first.State.Installation?.Kind == "ready", "clean setup");
             Clean(new("rescan"));
             Check(!first.State.Bound && cleanFeed.Downloads == 0, "rescan offline");
-            Clean(new("setup", "invalid", true, false));
+            Clean(new("setup", "invalid"));
             Check(first.State.Phase == "error" && !first.State.Bound && fresh.Starts == 0 && cleanFeed.Downloads == 0, "bad invitation rejected");
-            Clean(new("setup", invitation, true, false));
+            Clean(new("setup", invitation));
+            Check(first.State.Phase == "ready" && fresh.Starts == 0, "first sync only");
+            Clean(new("launch"));
             Check(first.State.Phase == "nickname" && fresh.Starts == 0, "ID before launch");
             Clean(new("saveNickname", Nickname: "远航"));
             Check(first.State.Phase == "running" && fresh.Starts == 1 && cleanFeed.Downloads == packets, "clean start " + first.State.Message);
@@ -198,10 +206,10 @@ internal static class Tests
             Send(new("ready"));
             Check(bridge.State.Phase == "setup", "setup");
             handler.Corrupt = true;
-            Send(new("setup", invitation, false, true));
+            Send(new("setup", invitation, ImportProfile: true));
             Check(!bridge.State.Bound && bridge.State.Phase == "error" && handler.Downloads == 0 && bridge.ActiveFolder() == null, "bad signature");
             handler.Corrupt = false;
-            Send(new("setup", invitation, false, true));
+            Send(new("setup", invitation, ImportProfile: true));
             Check(bridge.State.Phase == "ready", "setup sync: " + bridge.State.Message);
             Check(bridge.State.Mods.Length == mods && handler.Downloads == delta && game.Starts == 0, "unexpected delta count");
             var active = bridge.ActiveFolder()!;
@@ -216,12 +224,10 @@ internal static class Tests
                 Check(plan.ArgumentList.Contains("1366540") && plan.ArgumentList.Contains(Path.Join(active, "BepInEx/core/BepInEx.Preloader.dll").Replace('/', '\\')), "Steam args");
                 Console.WriteLine("PASS detected local Steam game and verified bootstrap. Launch suppressed.");
             }
-            Send(new("settings", AutoLaunch: true));
             bridge = new Coordinator(root, null, http, game, _ => { });
             Send(new("ready"));
-            Check(bridge.State.Phase == "countdown", "remembered preferences");
-            Send(new("pause")); bridge.Tick().GetAwaiter().GetResult(); Check(bridge.State.Seconds == 5, "pause");
-            Send(new("cancel")); Check(bridge.State.Phase == "ready", "cancel countdown");
+            for (int tick = 0; tick < 8; tick++) bridge.Tick().GetAwaiter().GetResult();
+            Check(bridge.State.Phase == "ready" && game.Starts == 0 && handler.Downloads == delta, "idle until explicit launch");
             Send(new("launch"));
             if (bridge.State.Phase == "nickname") Send(new("saveNickname", Nickname: "Voyager"));
             Check(game.Starts == 1 && handler.Downloads == delta && bridge.ActiveFolder() == active, "no delta");
@@ -238,9 +244,9 @@ internal static class Tests
             Send(new("forget"));
             Check(!bridge.State.Bound && bridge.State.HasProfile && !File.Exists(Path.Join(root, "player.dat")), "forget");
             handler.Selection = "manifest.json";
-            Send(new("setup", invitation, false, false));
-            Check(handler.Downloads == delta && bridge.State.Bound, "rebind");
-            Console.WriteLine("PASS restart, countdown, zero downloads, simulated launch, refusal while running, revoke, downgrade, rollback, rebind");
+            Send(new("setup", invitation));
+            Check(handler.Downloads == delta && bridge.State.Bound && bridge.State.Phase == "ready" && game.Starts == 1, "rebind");
+            Console.WriteLine("PASS idle restart, zero downloads, simulated launch, refusal while running, revoke, downgrade, rollback, rebind");
             if (args.Contains("--window"))
             {
                 var onboarding = args.Contains("--fresh-window");
@@ -267,7 +273,7 @@ internal static class Tests
                         async Task Shot(string name)
                         {
                             await using var capture = File.Create(Path.Join(test, name + ".png"));
-                            await site!.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture);
+                            await site!.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture).WaitAsync(TimeSpan.FromSeconds(15));
                         }
                         await Shot("setup");
                         if (onboarding)
@@ -287,7 +293,14 @@ internal static class Tests
                                 await Wait(button, label);
                                 await site!.ExecuteScriptAsync(button + ".click()");
                             }
-                            Check(await site!.ExecuteScriptAsync("document.querySelector('.launch-slot input[type=checkbox]')?.checked") == "false", "auto launch defaults off");
+                            Check(await site!.ExecuteScriptAsync("""
+                                (() => {
+                                  const options = document.querySelectorAll('.launch-slot input[type=checkbox]');
+                                  return options.length === 1 && options[0].checked &&
+                                    options[0].closest('label')?.innerText.trim() === '游戏启动后自动入服' &&
+                                    document.querySelector('.launch-slot button[type=submit]')?.innerText.trim() === '仅同步模组';
+                                })()
+                                """) == "true", "first use offers only auto-join and sync");
                             await site.ExecuteScriptAsync("document.querySelector('#invite').value=" + JsonSerializer.Serialize(invitation));
                             await Tap("仅同步模组");
                             await Wait("document.body.innerText.includes('准备启动')", "sync only");
@@ -305,11 +318,22 @@ internal static class Tests
                             await Tap("暂不安装");
                             await Wait("!document.querySelector('dialog[open]')", "decline");
                             Check(firstUse.Starts == 0 && !firstUse.Inspect().Managed, "declined");
+                            Check(form.WindowState == FormWindowState.Normal, "cancelled launch minimized the launcher");
                             await Tap("开始游戏");
+                            firstUse.KeepRunning = true;
                             await Tap("同意安装并启动");
-                            await Wait("document.body.innerText.includes('游戏运行中') || document.body.innerText.includes('游戏已退出')", "started");
+                            // A hidden test window may transition without raising Resize.
+                            for (var i = 0; i < 160 && !IsIconic(form.Handle); i++)
+                                await Task.Delay(100);
+                            // Hold the simulated process through a poll before ending it.
+                            await Task.Delay(1200);
+                            Check(IsIconic(form.Handle) && form.WindowState == FormWindowState.Minimized && firstUse.Running(), "minimize while game runs");
+                            firstUse.KeepRunning = false;
                             Check(firstUse.Starts == 1 && firstUse.Inspect().Managed, "fresh launch");
                             await Wait("document.body.innerText.includes('游戏已退出')", "ended");
+                            await Wait("document.visibilityState === 'visible'", "visible after game exit");
+                            Check(!IsIconic(form.Handle) && form.WindowState == FormWindowState.Normal && browser.Visible, "restore after game exit");
+                            Console.WriteLine("PASS WinForms minimized after start and restored on game exit");
                             await Tap("启动器设置");
                             await Tap("撤销引导");
                             await Wait("document.body.innerText.includes('确认撤销')", "undo");
@@ -321,7 +345,7 @@ internal static class Tests
                             Console.WriteLine("PASS native WebView2 first-run, decline, accept, simulated startup, settings and confirmed removal");
                             return;
                         }
-                        await site!.ExecuteScriptAsync("window.chrome.webview.postMessage({action:'setup', invite:" + JsonSerializer.Serialize(invitation) + ",autoLaunch:false,importProfile:true})");
+                        await site!.ExecuteScriptAsync("window.chrome.webview.postMessage({action:'setup', invite:" + JsonSerializer.Serialize(invitation) + ",importProfile:true})");
                         for (var i = 0; i < 120; i++)
                         {
                             await Task.Delay(125);

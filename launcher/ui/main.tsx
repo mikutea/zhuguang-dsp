@@ -2,13 +2,13 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, CircleHelp, ChevronRight, FolderOpen, Gamepad2, KeyRound, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useLauncher, type LauncherState, type Send } from './bridge.js'
-import { Dashboard, LaunchButton } from './Dashboard.js'
+import { Dashboard, JoinOption, LaunchButton } from './Dashboard.js'
 import { Header, Sky, useMotion } from './Scene.js'
 import { BootstrapConsent, EntryCheck, NicknameDialog, Panel, UpdateChoice, type Page } from './Panel.js'
 import '../../web/src/login.css'
 import './launcher.css'
 
-type Choices = { autoLaunch: boolean; importProfile: boolean }
+type Choices = { autoJoin: boolean; importProfile: boolean }
 
 function Setup({
   state, send, help, choices, remember
@@ -20,7 +20,7 @@ function Setup({
   remember: (choices: Choices) => void
 }) {
   const invite = useRef<HTMLInputElement>(null)
-  const [auto, setAuto] = useState(choices?.autoLaunch ?? state.autoLaunch)
+  const [autoJoin, setAutoJoin] = useState(choices?.autoJoin ?? state.autoJoin)
   const [include, setInclude] = useState(choices?.importProfile ?? true)
   const check = state.installation
   const clean = !state.profile && !state.hasProfile
@@ -52,8 +52,8 @@ function Setup({
           input.reportValidity()
           return
         }
-        if (send({ action: 'setup', invite: value, autoLaunch: auto, importProfile: importing })) {
-          remember({ autoLaunch: auto, importProfile: importing })
+        if (send({ action: 'setup', invite: value, autoJoin, importProfile: importing })) {
+          remember({ autoJoin, importProfile: importing })
           input.value = ''
         }
       }}
@@ -112,11 +112,8 @@ function Setup({
           </>}
         </div>
         <div className="slot launch-slot">
-          <LaunchButton type="submit" sync={!auto}>{auto ? '同步并启动' : '仅同步模组'}</LaunchButton>
-          <label className="check">
-            <input type="checkbox" checked={auto} onChange={event => setAuto(event.target.checked)} />
-            以后自动同步并启动游戏
-          </label>
+          <LaunchButton type="submit" sync>仅同步模组</LaunchButton>
+          <JoinOption value={autoJoin} change={setAutoJoin} />
         </div>
       </div>
     </form>
@@ -135,13 +132,12 @@ function App() {
   }
   const [page, setPage] = useState<Page>()
   const [choices, remember] = useState<Choices>()
-  const paused = useRef(false)
   const setup = state && (state.phase === 'setup' || (state.phase === 'error' && !state.bound))
   const consent = state?.bound && state.phase === 'consent' && !disconnected
   const naming = state?.bound && state.phase === 'nickname' && !disconnected
   const choosing = state?.bound && state.phase === 'updateChoice' && !disconnected
   const inspecting = !disconnected && Boolean(state?.inspecting || state?.preflight)
-  const canInspect = state && !disconnected && ['setup', 'error', 'countdown', 'ready', 'running', 'rolledBack'].includes(state.phase)
+  const canInspect = state && !disconnected && ['setup', 'error', 'ready', 'running', 'rolledBack'].includes(state.phase)
   const canConfigure = state?.bound && state.phase !== 'updating' && !setup && !consent && !naming && !choosing && !disconnected
   const showPanel = !inspecting && (canConfigure || (setup && (page === 'help' || page === 'removeBootstrap') && !disconnected)) && page
 
@@ -150,24 +146,16 @@ function App() {
     if (state?.bound && state.phase !== 'checking' && state.phase !== 'syncing') remember(undefined)
   }, [state?.bound, state?.phase])
 
-  // A sync may finish while a panel is open. Pause the native countdown then, too.
   useEffect(() => {
-    if (!showPanel) {
-      paused.current = false
-      setPage(undefined)
-    } else if (state?.phase === 'countdown' && !paused.current) {
-      paused.current = send({ action: 'pause' })
-    }
-  }, [showPanel, state?.phase, send])
+    if (!showPanel) setPage(undefined)
+  }, [showPanel])
 
-  function close(resume = true) {
-    if (paused.current && resume && state?.phase === 'countdown') send({ action: 'resume' })
-    paused.current = false
+  function close() {
     setPage(undefined)
   }
 
   function inspect() {
-    if (send({ action: 'preflight' })) close(false)
+    if (send({ action: 'preflight' })) close()
   }
 
   const animateScene = motion.animated && !showPanel && !consent && !naming && !choosing && !inspecting && state?.phase !== 'running'

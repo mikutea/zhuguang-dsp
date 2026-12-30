@@ -199,6 +199,20 @@ async function pack(files: string[], path: (name: string) => string) {
   return bytes
 }
 
+test('player latency stays private, uncached, and empty in demo without refreshing the host', async t => {
+  const f = await fixture(t)
+  const { server, control, request, browser } = await f.open()
+  const url = '/api/player-latency'
+  const probe = t.mock.method(control.host, 'sample')
+  refused(await server.inject({ url, headers: browser }), 401, 'LOGIN')
+  refused(await server.inject({ url, headers: { ...browser, authorization: 'Bearer demo' } }), 401, 'LOGIN')
+  refused(await request({ url, headers: { origin: 'https://other.invalid' } }), 403, 'ORIGIN')
+  const response = await request({ url })
+  assert.equal(response.headers['cache-control'], 'private, no-store')
+  assert.deepEqual(data(response), { samples: [] })
+  assert.equal(probe.mock.callCount(), 0)
+})
+
 test('session, same-origin protection, CSRF rotation, explicit confirmation and logout', async t => {
   const f = await fixture(t)
   const { server, request, headers, browser, submit, overview, activity } = await f.open()

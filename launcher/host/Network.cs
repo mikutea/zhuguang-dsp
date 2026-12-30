@@ -190,8 +190,13 @@ internal sealed partial class Feed(Invite invite, HttpClient http, string update
 
 // The complete invitation stays inside the native host after enrollment.
 // The file is encrypted with the current Windows user's DPAPI key.
-internal sealed record Preferences(string Invitation, bool AutoLaunch = false, bool Hold = false, bool AutoUpdate = true,
-    string UpdateChannel = "follow");
+internal sealed record Preferences(string Invitation, bool Hold = false, bool AutoUpdate = true,
+    string UpdateChannel = "follow", bool AutoJoin = true)
+{
+    // Old shortcuts may fall back to an older executable. Write an explicit
+    // false for those readers even if they used a different default.
+    [JsonPropertyName("AutoLaunch")] public bool LegacyStart { get; init; }
+}
 internal sealed class SettingsStore(string root)
 {
     private static readonly byte[] Entropy = "Zhuguang:Player:1"u8.ToArray();
@@ -226,15 +231,23 @@ internal sealed class SettingsStore(string root)
     }
 }
 
-internal sealed record LauncherRelease(int Schema, string Kind, string Origin, string Version, string Sha256,
+// Older entry points authenticate this exact three-part payload. Keep it opaque to the UI and update ordering.
+internal sealed record LegacyRelease(int Schema, string Kind, string Origin, string Version, string Sha256,
     long Size, long IssuedAt, long ExpiresAt);
-internal sealed record ReleaseProof(string PublicKey, Envelope Signed);
+internal sealed record LauncherRelease(string Version, LegacyRelease Wire)
+{
+    internal string Sha256 => Wire.Sha256;
+    internal long Size => Wire.Size;
+    internal long ExpiresAt => Wire.ExpiresAt;
+}
+// Old parents read PublicKey and Signed. New parents also authenticate the original channel envelope offline.
+internal sealed record ReleaseProof(string PublicKey, Envelope Signed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Envelope? Channel = null);
 
 internal sealed partial class Feed
 {
     private sealed record ChannelOffer(int Schema, string Kind, string Channel, string DefaultChannel,
         string DisplayVersion, Envelope Offer);
-    internal string? OfferedVersion { get; private set; }
     internal string? HostChannel { get; private set; }
 
     internal async Task<ReleaseProof> Offer(CancellationToken stop)
@@ -244,23 +257,30 @@ internal sealed partial class Feed
         var raw = await Read("launcher", 12 * 1024, timeout.Token).ConfigureAwait(false);
         var outer = JsonSerializer.Deserialize<Envelope>(raw, Strict) ?? throw new InvalidDataException();
         var publisher = Convert.ToBase64String(invite.PublicKey);
-        OfferedVersion = HostChannel = null;
+        HostChannel = null;
         var bytes = VerifySignature(invite.PublicKey, outer);
         using var doc = JsonDocument.Parse(bytes);
         // Older sites serve a plain, signed numeric release. Keep the stored proof readable by older parents.
         if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("kind", out var kind)
             && kind.ValueKind == JsonValueKind.String && kind.GetString() == "zhuguang-launcher-win-x64")
             return new(publisher, outer);
+        var route = ParseRoute(bytes);
+        if (route.Channel != updateChannel) throw new InvalidDataException();
+        HostChannel = route.DefaultChannel;
+        return new(publisher, route.Offer, outer);
+    }
+
+    private static ChannelOffer ParseRoute(byte[] bytes)
+    {
         var route = JsonSerializer.Deserialize<ChannelOffer>(bytes, Strict) ?? throw new InvalidDataException();
-        if (route.Schema != 1 || route.Kind != "zhuguang-channel-v1" || route.Channel != updateChannel ||
+        if (route.Schema != 1 || route.Kind != "zhuguang-channel-v1" || route.Channel is not ("follow" or "stable" or "beta") ||
             route.DefaultChannel is not ("stable" or "beta") || route.Offer == null ||
             string.IsNullOrEmpty(route.DisplayVersion)) throw new InvalidDataException();
-        var selected = updateChannel == "follow" ? route.DefaultChannel : updateChannel;
+        _ = AppUpdates.Order(route.DisplayVersion);
+        var selected = route.Channel == "follow" ? route.DefaultChannel : route.Channel;
         if (selected == "stable" && route.DisplayVersion.Contains("-beta.", StringComparison.Ordinal))
             throw new LauncherError("当前通道仅接收正式版。");
-        OfferedVersion = route.DisplayVersion;
-        HostChannel = route.DefaultChannel;
-        return new(publisher, route.Offer);
+        return route;
     }
 
     internal Task GetLauncher(LauncherRelease release, Stream output, IProgress<int> progress, CancellationToken stop)
@@ -273,7 +293,11 @@ internal sealed partial class Feed
         var publicKey = Convert.FromBase64String(proof.PublicKey);
         Invite.CheckPublisher(publicKey, pin);
         var raw = VerifySignature(publicKey, proof.Signed);
-        return ParseRelease(raw, now, expectedOrigin);
+        var wire = ParseRelease(raw, now, expectedOrigin);
+        if (proof.Channel == null) return new(wire.Version, wire);
+        var route = ParseRoute(VerifySignature(publicKey, proof.Channel));
+        if (route.Offer != proof.Signed) throw new InvalidDataException();
+        return new(route.DisplayVersion, wire);
     }
 
     private static byte[] VerifySignature(byte[] publicKey, Envelope signed)
@@ -288,9 +312,9 @@ internal sealed partial class Feed
         return raw;
     }
 
-    private static LauncherRelease ParseRelease(byte[] raw, long? now, string? expectedOrigin)
+    private static LegacyRelease ParseRelease(byte[] raw, long? now, string? expectedOrigin)
     {
-        var r = JsonSerializer.Deserialize<LauncherRelease>(raw, Strict) ?? throw new InvalidDataException();
+        var r = JsonSerializer.Deserialize<LegacyRelease>(raw, Strict) ?? throw new InvalidDataException();
         if (r.Schema != 1 || r.Kind != "zhuguang-launcher-win-x64" || r.Origin != (expectedOrigin ?? Invite.TrustedOrigin) ||
             !Version.TryParse(r.Version, out var version) || version.Build < 0 || version.Revision != -1 ||
             version.ToString(3) != r.Version || version.Major > 65534 || version.Minor > 65534 || version.Build > 65534 ||

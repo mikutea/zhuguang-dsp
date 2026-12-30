@@ -16,6 +16,9 @@ internal interface IGame
     bool Running();
     GameStatus Inspect();
     Task Start(string profile);
+    // The standalone LAN launcher has no site-bound Entry client.
+    Task Start(string profile, bool autoJoin) => autoJoin
+        ? throw new InvalidOperationException("当前启动方式不支持自动入服。") : Start(profile);
 }
 
 internal interface IManagedGame : IGame
@@ -95,23 +98,30 @@ internal sealed class SteamGame(string storage) : IManagedGame
         catch (LauncherError e) { return new("unavailable", e.Message); }
         catch { return new("unavailable", "请确认 Steam 版游戏安装完整，本机账号可访问游戏目录。"); }
     }
-    internal static ProcessStartInfo Build(string steam, string profile)
+    internal static ProcessStartInfo Build(string steam, string profile, bool autoJoin = false)
     {
         if (!ValidLoader(Path.Join(FindGame(steam), "winhttp.dll")))
             throw new LauncherError("未检测到兼容的 BepInEx 5.4.17 联机引导，请重新检查游戏环境。");
         var preloader = Path.Combine(profile, "BepInEx", "core", "BepInEx.Preloader.dll");
         if (!File.Exists(preloader)) throw new LauncherError("独立档案缺少启动组件，请重新同步。");
+        return LaunchInfo(steam, preloader, autoJoin);
+    }
+
+    internal static ProcessStartInfo LaunchInfo(string steam, string preloader, bool autoJoin)
+    {
         var info = new ProcessStartInfo(Path.Join(steam, "Steam.exe")) { UseShellExecute = false, WorkingDirectory = steam };
         foreach (var argument in new[] { "-applaunch", "1366540", "--doorstop-enable", "true", "--doorstop-target", preloader })
             info.ArgumentList.Add(argument);
+        if (autoJoin) info.ArgumentList.Add("--zhuguang-auto-join");
         return info;
     }
 
-    public async Task Start(string profile)
+    public Task Start(string profile) => Start(profile, false);
+    public async Task Start(string profile, bool autoJoin)
     {
         var status = Inspect();
         if (status.Kind != "ready") throw new LauncherError(status.Summary);
-        var args = Build(InstallRoot(), profile);
+        var args = Build(InstallRoot(), profile, autoJoin);
         if (Running()) throw new LauncherError("游戏已经运行，未重复启动。");
         using var start = Process.Start(args) ?? throw new LauncherError("未能打开 Steam。");
         for (var i = 0; i < 100; i++)

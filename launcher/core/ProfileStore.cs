@@ -18,8 +18,19 @@ internal sealed class ProfileStore(string rootDirectory, Func<bool> isGameRunnin
     {
         var state = ReadPointer();
         if (state is null) return null;
-        _ = ReadReceipt(state.Active);
-        return new(Location(state.Active.Id), 0, 0, state.Previous != null, state.RolledBack);
+        return Result(state, ReadReceipt(state.Active), 0, 0);
+    }
+
+    // An imported or leftover DLL alone does not make this an Entry profile.
+    private SyncResult Result(Pointer state, Receipt receipt, int changed, int preserved)
+    {
+        var path = Location(state.Active.Id);
+        return new(path, changed, preserved, state.Previous != null, state.RolledBack)
+        {
+            HasEntry = receipt.Versions.Any(v => v?.StartsWith("Zhuguang-Entry@", StringComparison.Ordinal) == true)
+                && receipt.Managed.Any(m => m.File.Path == SyncResult.EntryPath)
+                && File.Exists(Path.Join(path, SyncResult.EntryPath))
+        };
     }
 
     private static (SyncPlan Plan, byte[] Receipt) PlanSync(Tree tree, Receipt? receipt, SyncPackage[] packages)
@@ -70,7 +81,7 @@ internal sealed class ProfileStore(string rootDirectory, Func<bool> isGameRunnin
             progress?.Report(new("模组已是所需版本", 0, 0));
             token.ThrowIfCancellationRequested();
             CheckGame();
-            return new(source!, 0, plan.Preserved, pointer.Previous != null);
+            return Result(pointer, receipt!, 0, plan.Preserved);
         }
 
         var downloads = packages.Where(p => p.Files.Any(f => plan.Needed.Contains(f.Path))).ToArray();
@@ -125,7 +136,7 @@ internal sealed class ProfileStore(string rootDirectory, Func<bool> isGameRunnin
     {
         if (!stage.Expected.Matches(ReadTree(stage.Folder, token)) || ReadPointer(stage.Pending) != stage.Next)
             throw new InvalidOperationException("运行档复核失败，未切换版本。");
-        _ = ReadReceipt(stage.Next.Active);
+        var receipt = ReadReceipt(stage.Next.Active);
         if (!tree.Matches(ReadTree(source, token)) || ReadPointer() != pointer)
             throw new InvalidOperationException("同步时档案发生变化，已停止更新。请关闭其他修改程序后重试。");
         CheckGame();
@@ -133,7 +144,7 @@ internal sealed class ProfileStore(string rootDirectory, Func<bool> isGameRunnin
         File.Move(Path.Join(root, stage.Pending), Path.Join(root, Index), true);
         stage.Published = true;
         TryRetire(stage.Next.Retiring);
-        return new(stage.Folder, plan.Changed, plan.Preserved, pointer != null, stage.Next.RolledBack);
+        return Result(stage.Next, receipt, plan.Changed, plan.Preserved);
     }
 
     private void CheckGame()

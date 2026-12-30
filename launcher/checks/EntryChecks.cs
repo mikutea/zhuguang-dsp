@@ -32,7 +32,8 @@ internal static class EntryChecks
         internal int Launched;
         public bool Running() => false;
         public GameStatus Inspect() => new("ready","fixture");
-        public Task Start(string path)
+        public Task Start(string path) => Start(path, false);
+        public Task Start(string path, bool autoJoin)
         {
             foreach (var file in new[]{"core/BepInEx.Preloader.dll","plugins/Zhuguang-Entry/ZhuguangEntry.dll",
                 "plugins/ZhuguangDirect/ZhuguangDirect.dll"})
@@ -67,19 +68,21 @@ internal static class EntryChecks
             using var initialHttp = new HttpClient(new Local(local));
             var initial = new Coordinator(firstHome, null, initialHttp, new Game(), _ => {});
             await initial.Handle(new("ready"));
-            await initial.Handle(new("setup",input,true,false));
-            if (!initial.State.DeviceBound || !Device.Matches(firstHome, invite))
+            await initial.Handle(new("setup", input));
+            if (initial.State.Phase != "ready" || !initial.State.DeviceBound || !Device.Matches(firstHome, invite))
                 throw new InvalidDataException("first install");
             var expected = File.ReadAllText(Path.Join(firstHome, "entry.ref"));
             Device.Detach(firstHome);
             if (!CngKey.Exists(keyName) || Directory.Exists(home)) throw new InvalidDataException("fresh profile");
 
             await coordinator.Handle(new("ready"));
-            await coordinator.Handle(new("setup",input,true,false));
+            await coordinator.Handle(new("setup", input));
+            if (coordinator.State.Phase != "ready" || game.Launched != 0) throw new InvalidDataException("sync only");
+            await coordinator.Handle(new("launch"));
             if (coordinator.State.Phase != "nickname" || game.Launched != 0) throw new InvalidDataException("missing nickname guard");
             await coordinator.Handle(new("saveNickname", Nickname: "星河"));
             var packets = coordinator.State.Mods.Length + 2; // Direct and Entry are separate.
-            if (coordinator.State.Phase != "running" || !coordinator.State.DeviceBound ||
+            if (coordinator.State.Phase != "running" || !coordinator.State.DeviceBound || !coordinator.State.CanAutoJoin ||
                 coordinator.State.Mods.Length < 3 || game.Launched != 1 || handler.Packages != packets)
                 throw new InvalidOperationException("entry: "+coordinator.State.Message+" / count "+handler.Packages);
             var reference = File.ReadAllText(Path.Join(home,"entry.ref"));

@@ -10,11 +10,12 @@ namespace Zhuguang;
 // the mod profiles, WebView data and Steam install. No installer or elevation.
 internal sealed class AppUpdates(string root, string pin, Func<bool> running)
 {
-    internal static readonly string VersionText = typeof(AppUpdates).Assembly.GetName().Version!.ToString(3);
-    internal static readonly string DisplayVersion = typeof(AppUpdates).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .FirstOrDefault(a => a.Key == "DisplayVersion")?.Value ?? VersionText;
+    private static string Metadata(string key) => typeof(AppUpdates).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .FirstOrDefault(a => a.Key == key)?.Value ?? typeof(AppUpdates).Assembly.GetName().Version!.ToString(3);
+    internal static readonly string VersionText = Metadata("DisplayVersion");
+    internal static readonly string LegacyVersion = Metadata("LegacyUpdateVersion");
 
-    // A final release follows all betas of the same triplet. The legacy transport version is checked separately.
+    // A final release follows all betas of the same triplet.
     internal static Version Order(string text)
     {
         var parts = text.Split("-beta.", StringSplitOptions.None);
@@ -35,7 +36,6 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
     internal Package? Pending { get; private set; }
     internal bool Manual { get; private set; }
     internal bool Trial { get; set; }
-    internal bool SuppressStart { get; set; }
     internal string StartupNotice { get; set; } = "";
     private static readonly string[] Members = ["release.json", "launcher.zip", "Zhuguang.exe"];
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -90,13 +90,15 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
         CheckIdle();
         var proof = await client.Offer(stop).ConfigureAwait(false);
         var release = Feed.VerifyRelease(proof, pin, Now);
-        if (Order(client.OfferedVersion ?? release.Version) <= Order(DisplayVersion) ||
-            Version.Parse(release.Version) <= Version.Parse(VersionText)) return (proof, null);
+        // A bare number from an old panel is ambiguous once the two formats have diverged.
+        // Old cached proofs can still recover their real version from the authenticated executable.
+        if (proof.Channel == null && VersionText != LegacyVersion) return (proof, null);
+        if (Order(release.Version) <= Order(VersionText)) return (proof, null);
         var selection = Current();
         if (!manual && release.Sha256 == selection.Rejected)
             throw new LauncherError("此版本上次未正常启动，已保留原版。可在设置中重试。");
         if (selection.Current is Guid current &&
-            Version.Parse(Describe(current).Release.Version) >= Version.Parse(release.Version))
+            Order(Describe(current).Release.Version) >= Order(release.Version))
             throw new LauncherError("已有相同或更高版本，请重新打开启动器。");
         return (proof, release);
     }
@@ -108,7 +110,8 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
     {
         var (proof, release) = await InspectOffer(client, manual, stop).ConfigureAwait(false);
         if (release == null) return "启动器已是最新版本。";
-        if (expected != null && (release.Version != expected.Version || release.Sha256 != expected.Sha256))
+        if (expected != null && (release.Version != expected.Version || release.Sha256 != expected.Sha256 ||
+            release.Wire.Version != expected.Wire.Version))
             throw new LauncherError("房主发布的版本已变化，请重新检查更新。");
         CheckIdle();
         stop.ThrowIfCancellationRequested();
@@ -134,20 +137,20 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
             }
             stop.ThrowIfCancellationRequested();
             CheckIdle();
-            await Task.Run(() => PrepareExecutable(dir, release, pin, true, client.OfferedVersion), stop).ConfigureAwait(false);
+            await Task.Run(() => PrepareExecutable(dir, release, pin, true, release.Version), stop).ConfigureAwait(false);
             Feed.VerifyRelease(proof, pin, Now);
             CheckIdle();
             stop.ThrowIfCancellationRequested();
             Manual = manual;
             Pending = package;
-            return "已验证启动器 " + (client.OfferedVersion ?? release.Version) + "，正在重新打开…";
+            return "已验证启动器 " + release.Version + "，正在重新打开…";
         }
         catch { Discard(package.Id); throw; }
     }
 
     // Only ever materialize the one expected binary. ZIP paths and server
     // metadata never become a file name, a command line or a working directory.
-    private static void PrepareExecutable(string dir, LauncherRelease release, string expectedPin, bool extract, string? display = null)
+    private static string PrepareExecutable(string dir, LauncherRelease release, string expectedPin, bool extract, string? expectedVersion)
     {
         var zip = Path.Join(dir, "launcher.zip");
         var exe = Path.Join(dir, "Zhuguang.exe");
@@ -164,7 +167,7 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
         {
             if (binding.FullName != SiteBinding.FileName) throw new InvalidDataException();
             using var input = binding.Open();
-            if (SiteBinding.Read(input, binding.Length, release.Version) != new SiteBinding(release.Origin, expectedPin))
+            if (SiteBinding.Read(input, binding.Length, release.Wire.Version) != new SiteBinding(release.Wire.Origin, expectedPin))
                 throw new LauncherError("安装包中的房主站点或公钥已变化，已保留当前版本。");
         }
         else if (SiteBinding.Generic)
@@ -193,10 +196,15 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
             !CryptographicOperations.FixedTimeEquals(sha.GetHashAndReset(), SHA256.HashData(image)))
             throw new InvalidDataException();
         var info = FileVersionInfo.GetVersionInfo(exe);
+        // The hash above binds the PE resources to the signed ZIP. Older parents only persisted
+        // the numeric proof, so recover their public version here, never from an unsigned cache label.
+        var product = info.ProductVersion?.Split('+', 2) ?? throw new InvalidDataException();
+        var version = product.Length == 2 ? product[1] : product[0];
+        _ = Order(version);
         if (info.ProductName != "逐光启动器" || info.OriginalFilename != "Zhuguang.dll" ||
-            info.ProductVersion?.Split('+')[0] != release.Version ||
-            (display != null && display != release.Version && info.ProductVersion != release.Version + "+" + display))
+            product[0] != release.Wire.Version || (expectedVersion != null && version != expectedVersion))
             throw new LauncherError("安装包内的启动器版本不一致。");
+        return version;
     }
 
     // The 1.6.2 parent extracts only the EXE. Its release proof and the signed
@@ -206,8 +214,9 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
         CheckMembers(dir);
         var proof = Read<ReleaseProof>(Path.Join(dir, "release.json"));
         var release = Feed.VerifyRelease(proof, trusted.Pin, null, trusted.Origin);
-        if (release.Version != VersionText) throw new InvalidDataException();
-        PrepareExecutable(dir, release, trusted.Pin, false);
+        if (release.Wire.Version != LegacyVersion || (proof.Channel != null && release.Version != VersionText))
+            throw new InvalidDataException();
+        PrepareExecutable(dir, release, trusted.Pin, false, VersionText);
     }
 
     private static void CheckMembers(string dir)
@@ -224,14 +233,20 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
         var dir = PathFor(id);
         Plain(dir, true);
         var proof = Read<ReleaseProof>(Path.Join(dir, "release.json"));
-        return new(id, Feed.VerifyRelease(proof, pin, null));
+        var release = Feed.VerifyRelease(proof, pin, null);
+        if (proof.Channel == null)
+        {
+            CheckMembers(dir);
+            release = release with { Version = PrepareExecutable(dir, release, pin, false, null) };
+        }
+        return new(id, release);
     }
     internal Package? Installed()
     {
         var state = Current();
         if (state.Current is not Guid id) return null;
         var installed = Describe(id);
-        return Version.Parse(installed.Release.Version) > Version.Parse(VersionText) ? installed : null;
+        return Order(installed.Release.Version) > Order(VersionText) ? installed : null;
     }
 
     // Called only from the single-instance owner. Recheck both the signed archive
@@ -240,12 +255,12 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
     {
         var dir = PathFor(target.Id);
         if (Describe(target.Id) != target ||
-            Version.Parse(target.Release.Version) <= Version.Parse(VersionText)) throw new InvalidDataException();
+            Order(target.Release.Version) <= Order(VersionText)) throw new InvalidDataException();
         CheckMembers(dir);
         var exe = Path.Join(dir, "Zhuguang.exe");
         Plain(exe, false);
         using var image = File.OpenRead(exe);
-        PrepareExecutable(dir, target.Release, pin, false);
+        PrepareExecutable(dir, target.Release, pin, false, target.Release.Version);
         if (trial) CheckIdle();
         var info = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = dir };
         info.ArgumentList.Add("--launcher-session");

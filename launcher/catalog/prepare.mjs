@@ -127,7 +127,7 @@ export function checkRoutePair(direct, entry, origin, directVersion) {
   if (!one) return directVersion
   if ((directVersion && directVersion !== '1.1.0') ||
       !hasPlugin(direct, 'org.zhuguang.dsp.direct', 'Zhuguang Direct', '1.1.0') ||
-      !hasPlugin(entry, 'net.zhuguang.entry', 'Zhuguang Entry', '1.1.0'))
+      !['1.1.0', '1.1.1'].some(v => hasPlugin(entry, 'net.zhuguang.entry', 'Zhuguang Entry', v)))
     fail('内网直连插件和清单版本不一致，请核对 Direct 和 Entry 的版本。')
   return '1.1.0'
 }

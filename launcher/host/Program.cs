@@ -88,9 +88,8 @@ internal static class Program
             while (owner)
             {
                 updates.Trial = fallback || (child && args[2] != "installed");
-                updates.SuppressStart = fallback || (child && args[2] == "manual");
                 updates.StartupNotice = fallback ? "新版未能正常打开，已返回可用版本。" :
-                    updates.Trial ? "启动器已更新至 " + AppUpdates.DisplayVersion + "。" : "";
+                    updates.Trial ? "启动器已更新至 " + AppUpdates.VersionText + "。" : "";
                 using (var form = new Window(root, null, http, game))
                 {
                     form.ConfigureUpdates(updates, ready);
@@ -125,6 +124,25 @@ internal sealed partial class Window : Form
     private readonly Coordinator controller;
     private readonly string storage;
     private bool quitting;
+    private FormWindowState restoreState = FormWindowState.Normal;
+
+    private void FollowGame(bool running)
+    {
+        if (quitting || Disposing || IsDisposed || !Visible) return;
+        if (running)
+        {
+            if (WindowState != FormWindowState.Minimized)
+            {
+                restoreState = WindowState;
+                WindowState = FormWindowState.Minimized;
+            }
+            return;
+        }
+
+        if (WindowState == FormWindowState.Minimized) WindowState = restoreState;
+        BringToFront();
+        Activate();
+    }
     private EventWaitHandle? acknowledged;
     private readonly Stopwatch activation = new();
     internal void ConfigureUpdates(AppUpdates updates, EventWaitHandle? ready)
@@ -151,6 +169,7 @@ internal sealed partial class Window : Form
         Controls.Add(browser);
         storage = Path.Join(root, "WebView");
         controller = new Coordinator(root, source, http, game, Send);
+        controller.LaunchedGameChanged += FollowGame;
         timer.Tick += async (_, _) =>
         {
             // A newly installed WebView that never sends ready must not leave

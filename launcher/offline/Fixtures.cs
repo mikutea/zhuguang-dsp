@@ -12,14 +12,15 @@ internal enum DataProtectionScope { CurrentUser }
 
 internal static class ProtectedData
 {
-    private static byte[] saved = [];
+    private static readonly Dictionary<Guid, byte[]> Saved = [];
     public static byte[] Protect(byte[] clear, byte[] entropy, DataProtectionScope scope)
     {
-        saved = clear.ToArray();
-        return "offline-fixture"u8.ToArray();
+        var id = Guid.NewGuid();
+        Saved.Add(id, clear.ToArray());
+        return id.ToByteArray();
     }
     public static byte[] Unprotect(byte[] data, byte[] entropy, DataProtectionScope scope) =>
-        data.SequenceEqual("offline-fixture"u8.ToArray()) ? saved.ToArray() : throw new InvalidDataException();
+        data.Length == 16 && Saved.TryGetValue(new Guid(data), out var clear) ? clear.ToArray() : throw new InvalidDataException();
 }
 
 internal sealed class Device
@@ -47,14 +48,18 @@ internal sealed class TestGame : IManagedGame
 {
     internal string Kind = "ready";
     internal int Starts, Installs;
+    internal string[] Arguments = [];
     internal bool BlockStart;
     public bool Running() => Kind == "busy";
     public GameStatus Inspect() => new(Kind, Path.Join(Path.GetTempPath(), "fixture-only", "private-game"));
     public void Install(GameStatus status) => Installs++;
     public void Remove(GameStatus status) => throw new InvalidOperationException("Unexpected uninstall");
-    public Task Start(string profile)
+    public Task Start(string profile) => Start(profile, false);
+    public Task Start(string profile, bool autoJoin)
     {
         if (BlockStart) throw new LauncherError("模拟启动失败。");
+        var preloader = Path.Combine(profile, "BepInEx", "core", "BepInEx.Preloader.dll");
+        Arguments = SteamGame.LaunchInfo("fixture", preloader, autoJoin).ArgumentList.ToArray();
         Starts++;
         return Task.CompletedTask;
     }
@@ -63,6 +68,7 @@ internal sealed class TestGame : IManagedGame
 internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
 {
     internal const string TestMod = "BepInEx/plugins/Demo/main.dll";
+    internal string? EntryVersion = "1.0.2";
     internal int Version = 1, Downloads, Manifests, Unexpected;
     internal bool Offline, Rejected, BadSignature, RejectDownload, Busy;
     internal TaskCompletionSource? WaitForCancel;
@@ -93,12 +99,14 @@ internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
     private byte[] SignedManifest()
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var manifest = new Manifest(1, now, now + 240, "private-manifest-field",
+        List<SyncPackage> packages =
             [Package("xiaoye97-BepInEx", "BepInEx/core/BepInEx.Preloader.dll"),
              Package("nebula-NebulaMultiplayerMod", TestMod, Version),
              Package("nebula-NebulaMultiplayerModApi", "BepInEx/plugins/Demo/api.dll"),
-             Package("Zhuguang-Direct", "BepInEx/plugins/Demo/direct.dll"),
-             Package("Zhuguang-Entry", "BepInEx/plugins/Demo/entry.dll")]);
+             Package("Zhuguang-Direct", "BepInEx/plugins/Demo/direct.dll")];
+        if (EntryVersion != null)
+            packages.Add(Package("Zhuguang-Entry", SyncResult.EntryPath) with { Version = EntryVersion });
+        var manifest = new Manifest(1, now, now + 240, "private-manifest-field", packages.ToArray());
         return JsonSerializer.SerializeToUtf8Bytes(Sign(manifest, BadSignature), JsonSerializerOptions.Web);
     }
 
@@ -110,7 +118,7 @@ internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
         return new(Encode(data), Encode(sig));
     }
 
-    private static LauncherRelease Release(Offer source)
+    private static LegacyRelease Release(Offer source)
     {
         var issued = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (source.Fault == OfferFault.Expired ? 300 : 0);
         return new(1, "zhuguang-launcher-win-x64", Invite.TrustedOrigin, source.Version,
@@ -120,8 +128,12 @@ internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
     // Simulate the signed selection left by a newer build. No executable is created or run.
     internal void SeedSelection(string root, AppUpdates updates, Offer source)
     {
-        var package = new AppUpdates.Package(Guid.NewGuid(), Release(source));
-        var proof = new ReleaseProof(Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo()), Sign(package.Release, false));
+        var release = new LauncherRelease(source.DisplayVersion ?? source.Version, Release(source));
+        var package = new AppUpdates.Package(Guid.NewGuid(), release);
+        var offer = Sign(release.Wire, false);
+        var route = Sign(new { schema = 1, kind = "zhuguang-channel-v1", channel = "beta",
+            defaultChannel = source.DefaultChannel, displayVersion = release.Version, offer }, false);
+        var proof = new ReleaseProof(Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo()), offer, route);
         var dir = Directory.CreateDirectory(Path.Join(root, "updates", "build-" + package.Id.ToString("N")));
         File.WriteAllText(Path.Join(dir.FullName, "release.json"), JsonSerializer.Serialize(proof));
         updates.Approve(package);

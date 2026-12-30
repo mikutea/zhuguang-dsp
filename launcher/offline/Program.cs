@@ -30,6 +30,7 @@ internal static class Tests
             }
             if (args.Length != 0) throw new ArgumentException();
             await Exercise(fixture.FullName);
+            await AutoJoin(Path.Join(fixture.FullName, "player sites"));
             await LauncherUpdates(Path.Join(fixture.FullName, "launcher"));
             JoinDefaultsChecks.Run(Path.Join(fixture.FullName, "addresses"));
             PlayerNicknameChecks.Run();
@@ -89,8 +90,8 @@ internal static class Tests
             return report;
         }
 
-        Require(!app.State.AutoLaunch && app.State.AutoUpdate, "first run must require an explicit launch");
-        Require(JsonSerializer.Deserialize<Preferences>("{\"Invitation\":\"test\"}") is { AutoLaunch: false, AutoUpdate: true },
+        Require(app.State is { AutoJoin: true, CanAutoJoin: false, AutoUpdate: true }, "first run defaults");
+        Require(JsonSerializer.Deserialize<Preferences>("{\"Invitation\":\"test\"}") is { LegacyStart: false, AutoJoin: true, AutoUpdate: true },
             "missing preferences must not enable auto launch");
         var first = await Inspect();
         Require(app.State.Phase == "setup" && Status(first, "个人邀请") == "尚未绑定"
@@ -102,26 +103,24 @@ internal static class Tests
         game.Kind = "ready";
         await app.Handle(new("setup", server.Invitation));
         Require(app.State.Phase == "ready" && app.State.DeviceBound && game.Starts == 0 && server.Downloads == 5, "setup");
-        Require(settings.Read() is { AutoLaunch: false, AutoUpdate: true }, "sync only by default");
+        Require(settings.Read() is { LegacyStart: false, AutoJoin: true, AutoUpdate: true } && app.State.CanAutoJoin, "sync only on first use");
         var requests = server.Manifests;
         var reopened = await Open();
         for (int i = 0; i < 6; i++) await reopened.Tick();
-        Require(reopened.State is { Phase: "ready", Seconds: 0, AutoLaunch: false } && game.Starts == 0
+        Require(reopened.State.Phase == "ready" && game.Starts == 0
             && server.Manifests == requests, "cold start must wait for the player");
-        await reopened.Handle(new("settings", AutoLaunch: true));
-        reopened = await Open();
-        Require(reopened.State is { Phase: "countdown", Seconds: 5, AutoLaunch: true }, "explicit opt-in must survive restart");
-        for (int i = 0; i < 6; i++) await reopened.Tick();
-        Require(reopened.State is { Phase: "nickname", LaunchAfterNickname: true, Nickname: "" } && game.Starts == 0, "name before autostart");
+        var state = JsonSerializer.SerializeToElement(reopened.State, JsonSerializerOptions.Web);
+        Require(!state.TryGetProperty("autoLaunch", out _) && !state.TryGetProperty("seconds", out _)
+            && state.GetProperty("autoJoin").GetBoolean(), "retired launch fields in the WebView state");
+        await reopened.Handle(new("launch"));
+        Require(reopened.State is { Phase: "nickname", LaunchAfterNickname: true, Nickname: "" } && game.Starts == 0,
+            "explicit launch must prompt for an ID");
         await reopened.Handle(new("launch"));
         await reopened.Handle(new("saveNickname", Nickname: "  "));
         Require(reopened.State is { Phase: "nickname", NicknameError.Length: > 0 } && game.Starts == 0, "no bypass");
         await reopened.Handle(new("cancel"));
         Require(reopened.State.Phase == "ready" && game.Starts == 0 && !File.ReadAllText(Path.Join(app.ActiveFolder()!, "BepInEx/config/nebula.cfg")).Contains("Nickname ="), "cancel name");
-        reopened = await Open();
-        await reopened.Handle(new("settings", AutoLaunch: false));
-        Require(reopened.State is { Phase: "ready", Seconds: 0 } && !settings.Read()!.AutoLaunch, "opt-out must cancel countdown");
-        Console.WriteLine("PASS default sync only / idle cold start / explicit auto launch and cancellation");
+        Console.WriteLine("PASS first sync only / idle cold start / explicit launch and cancellation");
         var current = app.ActiveFolder()!;
         var config = Path.Join(current, "BepInEx", "config", "nebula.cfg");
         await Send("editNickname");
@@ -136,7 +135,7 @@ internal static class Tests
         await Send("editNickname");
         await app.Handle(new("saveNickname", Nickname: "星河三号"));
         Require(app.State.Nickname == "星河三号" && game.Starts == 0, "manual rename");
-        Console.WriteLine("PASS nickname required on countdown, cancel, rename, concurrent edits and cold start");
+        Console.WriteLine("PASS nickname required on explicit launch, cancel, rename, concurrent edits and cold start");
         var ok = await Inspect();
         Require(ok.Rows.All(r => r.Level == "ok"), "expected clean fixture");
         Require(!JsonSerializer.Serialize(ok).Contains(JsonSerializer.Serialize("星河三号").Trim('"')), "nickname in shared report");
@@ -222,9 +221,10 @@ internal static class Tests
         var old = JsonNode.Parse(File.ReadAllText(index))!.AsObject();
         old.Remove("RolledBack");
         File.WriteAllText(index, old.ToJsonString());
-        settings.Save(settings.Read()! with { Hold = true, AutoLaunch = true });
+        settings.Save(settings.Read()! with { Hold = true, LegacyStart = true });
         app = await Open();
-        Require(app.State.Phase == "ready" && app.State.Message.Contains("暂停"), "legacy unconfirmed hold");
+        Require(app.State.Phase == "ready" && app.State.Message.Contains("核对当前档案")
+            && settings.Read() is { Hold: true, LegacyStart: false }, "legacy unconfirmed hold");
         File.WriteAllBytes(previous, saved);
         await Send("rollback");
         Require(app.State.Phase == "rolledBack" && app.ActiveFolder() != active, "rollback");
@@ -232,12 +232,12 @@ internal static class Tests
         Require(app.State.Phase == "rolledBack" && Status(await Inspect(), "联机模组") == "需要同步", "committed rollback");
         await Send("sync");
         app = await Open();
-        Require(app.State.Phase == "countdown" && !settings.Read()!.Hold, "post-rollback sync");
+        Require(app.State.Phase == "ready" && !settings.Read()!.Hold, "post-rollback sync");
         Console.WriteLine("PASS damaged backup restart / 1.5 legacy hold / confirmed rollback survives restart / resync");
 
         await Inspect();
         for (int i = 0; i < 7; i++) await app.Tick();
-        Require(app.State.Phase == "ready" && settings.Read()!.AutoLaunch && game.Starts == 1, "countdown resumed");
+        Require(app.State.Phase == "ready" && game.Starts == 1, "inspection must remain idle");
         app = await Open();
         server.WaitForCancel = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var inspect = Send("preflight");
@@ -247,7 +247,96 @@ internal static class Tests
         await inspect.WaitAsync(TimeSpan.FromSeconds(5));
         Require(!app.Busy && !app.State.Inspecting && app.State.Preflight == null
             && app.State.Phase == "ready" && game.Starts == 1 && game.Installs == 0, "cancelled inspection");
-        Console.WriteLine("PASS explicit and cancelled inspections suppress this countdown only");
+        Console.WriteLine("PASS explicit and cancelled inspections never start the game");
+    }
+
+    private static async Task AutoJoin(string local)
+    {
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var server = new FixtureServer(signer) { EntryVersion = "1.0.1" };
+        using var client = new HttpClient(server);
+        var game = new TestGame();
+        var root = Invite.SiteFolder(local, Invite.TrustedOrigin);
+        var settings = new SettingsStore(root);
+        var other = new SettingsStore(Invite.SiteFolder(local, "https://other.example.invalid"));
+        other.Save(new("other"));
+        async Task<Coordinator> Open()
+        {
+            var coordinator = new Coordinator(root, null, client, game, _ => { });
+            await coordinator.Handle(new("ready"));
+            return coordinator;
+        }
+        var app = await Open();
+        await app.Handle(new("setup", server.Invitation, AutoJoin: false));
+        Require(app.State is { Phase: "ready", CanAutoJoin: true, AutoJoin: false } && game.Starts == 0, "setup join opt-out");
+        app = await Open();
+        Require(app.State is { Phase: "ready", AutoJoin: false, CanAutoJoin: true, DeviceBound: false }
+            && other.Read() is { AutoJoin: true, LegacyStart: false }, "site preference on cold start before device validation");
+        static Command Read(string json) => JsonSerializer.Deserialize<Command>(json, JsonSerializerOptions.Web)!;
+        await app.Handle(Read("""{"action":"autoJoin"}"""));
+        Require(!settings.Read()!.AutoJoin, "missing join choice changed the preference");
+        try { _ = Read("""{"action":"autoJoin","autoJoin":"true"}"""); throw new Exception("non-boolean join choice"); }
+        catch (JsonException) { }
+        await app.Handle(Read("""{"action":"autoJoin","autoJoin":true}"""));
+        Require(app.State is { Phase: "ready", AutoJoin: true } && game.Starts == 0, "join preference launched the game");
+        await app.Handle(new("autoJoin", AutoJoin: false));
+        await app.Handle(new("editNickname"));
+        await app.Handle(new("saveNickname", Nickname: "测试玩家"));
+        Require(settings.Read() is { AutoJoin: false, LegacyStart: false, AutoUpdate: true } && game.Starts == 0,
+            "saving the join preference must not launch anything");
+        Console.WriteLine("PASS auto-join setup, separate sites, old profile and JSON command");
+
+        // An old shortcut may start the new build with the original encrypted
+        // settings. The player already has a nickname and could launch immediately.
+        var data = Path.Join(root, "player.dat");
+        var original = JsonSerializer.SerializeToUtf8Bytes(new { Invitation = server.Invitation,
+            AutoLaunch = true, AutoJoin = false, AutoUpdate = false, UpdateChannel = "beta" });
+        File.WriteAllBytes(data, ProtectedData.Protect(original, [], DataProtectionScope.CurrentUser));
+        var manifests = server.Manifests;
+        app = await Open();
+        for (int tick = 0; tick < 12; tick++) await app.Tick();
+        Require(app.State is { Phase: "ready", Nickname: "测试玩家", AutoJoin: false, AutoUpdate: false, UpdateChannel: "beta" }
+            && game.Starts == 0 && server.Manifests == manifests, "legacy start preference launched, synced or lost settings");
+        var converted = JsonNode.Parse(ProtectedData.Unprotect(File.ReadAllBytes(data), [], DataProtectionScope.CurrentUser))!;
+        Require(!converted["AutoLaunch"]!.GetValue<bool>() && converted["Invitation"]!.GetValue<string>() == server.Invitation
+            && !converted["AutoJoin"]!.GetValue<bool>() && !converted["AutoUpdate"]!.GetValue<bool>()
+            && converted["UpdateChannel"]!.GetValue<string>() == "beta", "legacy reader would still launch or lost preferences");
+        var after = Snapshot(root);
+        app = await Open();
+        Require(after.SequenceEqual(Snapshot(root)) && game.Starts == 0, "repeated migration on ordinary reopen");
+        Console.WriteLine("PASS legacy start opt-in retired once for old shortcuts, player settings preserved, zero unsolicited starts");
+
+        async Task Launch(string? version, bool join)
+        {
+            server.EntryVersion = version;
+            var starts = game.Starts;
+            await app.Handle(new("launch"));
+            var preloader = Path.Combine(app.ActiveFolder()!, "BepInEx", "core", "BepInEx.Preloader.dll");
+            List<string> expected = ["-applaunch", "1366540", "--doorstop-enable", "true", "--doorstop-target", preloader];
+            if (join) expected.Add("--zhuguang-auto-join");
+            Require(app.State.Phase == "running" && game.Starts == starts + 1 && game.Arguments.SequenceEqual(expected)
+                && app.State.Message.Contains("尝试自动入服") == join, "unexpected launch arguments for Entry " + version);
+            await app.Tick();
+        }
+        await Launch("1.0.2", false); // Old profile opted out before receiving this update.
+        await app.Handle(new("autoJoin", AutoJoin: true));
+        app = await Open();
+        for (int tick = 0; tick < 12; tick++) await app.Tick();
+        Require(app.State is { Phase: "ready", AutoJoin: true, CanAutoJoin: true } && game.Starts == 1, "join opt-in started game");
+        await Launch("1.0.2", true);
+        await Launch("1.1.1", true);
+        foreach (var old in new[] { "1.0.0", "1.0.1", "1.1.0", "unknown" }) await Launch(old, false);
+        Device.Mismatch = true;
+        await Launch("1.0.2", false);
+        Device.Mismatch = false;
+        await Launch(null, false);
+        app = await Open();
+        Require(app.State is { CanAutoJoin: false, AutoJoin: true, DeviceBound: false }, "ordinary profile offered auto-join");
+        await app.Handle(new("autoJoin", AutoJoin: false));
+        Require(settings.Read()!.AutoJoin, "ordinary profile accepted stale join command");
+        await app.Handle(new("rollback"));
+        Require(app.State is { Phase: "rolledBack", CanAutoJoin: true } && server.Unexpected == 0, "Entry rollback lost preference");
+        Console.WriteLine("PASS exact Steam arguments, supported Entry versions, manual fallback, missing device, ordinary profile and rollback");
     }
 
     private static async Task LauncherUpdates(string root)
@@ -262,10 +351,12 @@ internal static class Tests
         var beta = new FixtureServer.Offer("1.6.5", "1.6.4-beta.1", "beta");
         var checks = server.LauncherChecks;
         var downloads = server.LauncherDownloads;
-        async Task<Coordinator> Open()
+        var windows = new List<bool>();
+        async Task<Coordinator> Open(bool trial = false)
         {
             var coordinator = new Coordinator(root, null, client, game, _ => { })
-                { Updates = new AppUpdates(root, pin, game.Running) };
+                { Updates = new AppUpdates(root, pin, game.Running) { Trial = trial } };
+            coordinator.LaunchedGameChanged += windows.Add;
             await coordinator.Handle(new("ready"));
             return coordinator;
         }
@@ -277,12 +368,20 @@ internal static class Tests
             && AppUpdates.Order("1.6.4-beta.2") < AppUpdates.Order("1.6.4-beta.10")
             && AppUpdates.Order("1.6.4-beta.65534") < AppUpdates.Order("1.6.4"), "numeric beta ordering and final release");
         Require(JsonSerializer.Deserialize<Preferences>("""{"Invitation":"old","AutoLaunch":true,"AutoUpdate":false}""")
-            is { UpdateChannel: "follow", AutoLaunch: true, AutoUpdate: false }, "legacy update preferences");
+            is { UpdateChannel: "follow", LegacyStart: true, AutoJoin: true, AutoUpdate: false }, "legacy update preferences");
         await app.Handle(new("setup", server.Invitation));
         await Send("editNickname");
         await app.Handle(new("saveNickname", Nickname: "更新测试"));
         Require(settings.Read() is { UpdateChannel: "follow", AutoUpdate: true } && app.State.Nickname == "更新测试",
             "default update preferences");
+        settings.Save(settings.Read()! with { LegacyStart = true });
+        var beforeTrial = server.Manifests;
+        app = await Open(trial: true);
+        for (int tick = 0; tick < 8; tick++) await app.Tick();
+        Require(app.State is { Phase: "ready", AutoJoin: true, AutoUpdate: true } && !settings.Read()!.LegacyStart &&
+            game.Starts == 0 && windows.Count == 0 && server.Manifests == beforeTrial && checks.Count == 0,
+            "activation reopened the game or started another update");
+        Console.WriteLine("PASS update activation retires old start preference without a launch, sync or second update");
         server.Launcher = beta;
         game.Kind = "busy";
         app = await Open();
@@ -293,6 +392,7 @@ internal static class Tests
         var manifests = server.Manifests;
         await app.Tick();
         await app.Tick();
+        Require(windows.Count == 0, "externally started game changed window state");
         Require(app.State is { Phase: "ready", UpdateChannel: "follow", HostChannel: "beta" }
             && app.State.AvailableVersion == beta.DisplayVersion && !app.Busy && checks is ["follow"]
             && downloads.Count == 0 && before.SequenceEqual(Snapshot(root)), "exit must only check signed metadata once");
@@ -315,10 +415,12 @@ internal static class Tests
             && File.ReadAllText(Path.Join(app.ActiveFolder()!, FixtureServer.TestMod)).EndsWith(" 2", StringComparison.Ordinal),
             "skip once must still sync changed mods and start exactly once");
         Console.WriteLine("PASS exit notification / repeated clicks / dismissal / skip once with signed mod sync");
+        Require(windows.SequenceEqual(new[] { true }), "minimize once after a successful launch");
 
         server.HoldLauncher = new(TaskCreationOptions.RunContinuationsAsynchronously);
         var count = checks.Count;
         var exit = app.Tick();
+        Require(windows.SequenceEqual(new[] { true, false }), "restore before the exit update probe completes");
         var launch = Send("launch");
         await Send("launch");
         Require(!exit.IsCompleted && !launch.IsCompleted && checks.Count == count + 1 && game.Starts == 1,
@@ -421,10 +523,10 @@ internal static class Tests
         app = await Open();
         await Send("launch");
         Require(app.State is { Phase: "running", AvailableVersion: "", UpdateChannel: "stable" }
-            && app.Updates!.Installed()?.Release.Version == installed.Version && downloads is ["beta"],
+            && app.Updates!.Installed()?.Release.Version == installed.DisplayVersion && downloads is ["beta"],
             "leaving beta attempted to downgrade the selected build");
         await Channel("follow");
-        Require(settings.Read() is { UpdateChannel: "follow", AutoUpdate: true, AutoLaunch: false }
+        Require(settings.Read() is { UpdateChannel: "follow", AutoUpdate: true, LegacyStart: false }
             && server.Unexpected == 0 && game.Installs == 0, "channel round trip or unexpected service calls");
         Console.WriteLine("PASS channel preferences / opt out / explicit download with fresh verification / no downgrade leaving beta");
     }

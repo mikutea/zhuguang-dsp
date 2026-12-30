@@ -25,6 +25,7 @@ const formats = {
     'eventsJsonB64'
   ],
   'player-actions': ['sessionId', 'processId', 'writtenAtUnixMs', 'state'],
+  'player-latency': ['sessionId', 'processId', 'writtenAtUnixMs', 'samplesJsonB64'],
   metrics: ['sessionId', 'processId', 'writtenAtUnixMs', 'state', 'ups', 'tps', 'gameTick'],
   receipt: [
     'requestId',
@@ -70,6 +71,12 @@ const formats = {
 } as const
 
 type Kind = keyof typeof formats
+const readLimits: Partial<Record<Kind, number>> = {
+  'player-events': 196_608,
+  players: 65_536,
+  'player-latency': 16_384
+}
+
 export type Row<K extends Kind> = Record<(typeof formats)[K][number], string>
 export interface BridgePaths {
   bridgeDirectory: string
@@ -109,8 +116,7 @@ export async function signed<K extends Kind>(
   secret: string,
   name: string = kind
 ): Promise<Row<K>> {
-  const maxBytes = kind === 'player-events' ? 196608 : kind === 'players' ? 65536 : 8192
-  const text = await readText(join(dir, name), maxBytes)
+  const text = await readText(join(dir, name), readLimits[kind] ?? 8192)
   const keys: string[] = ['protocol', ...formats[kind], 'hmac']
   const lines = text.replaceAll('\r\n', '\n').replace(/\n$/u, '').split('\n')
   check(lines.length === keys.length && !/[\0\r\ufeff]/u.test(lines.join('')))

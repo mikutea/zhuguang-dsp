@@ -49,7 +49,7 @@ internal static class ActivationProbe
         using var form = new Window(root, null, http, game);
         form.ConfigureUpdates(new AppUpdates(root, AppUpdates.PinnedKey, game.Running)
         {
-            Trial = args[2] != "installed", SuppressStart = args[2] == "manual"
+            Trial = args[2] != "installed"
         }, ready);
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new System.Drawing.Point(-2600, 40);

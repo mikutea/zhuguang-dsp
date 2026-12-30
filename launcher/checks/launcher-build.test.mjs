@@ -3,9 +3,10 @@ import { copyFile, link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
-import { withLauncherBuild } from '../../scripts/launcher-build.mjs'
+import { legacyBuildVersion, withLauncherBuild } from '../../scripts/launcher-build.mjs'
 
 const seed = { schema: 1, version: '1.6.4-beta.1', buildVersion: '1.6.5' }
+const migrated = { schema: 2, version: seed.version, legacySerial: 4295229440 }
 const beta = '1.6.4-beta.2'
 const load = async file => JSON.parse(await readFile(file, 'utf8'))
 
@@ -25,10 +26,39 @@ async function fixture(t) {
 function issue(file, version) {
   return withLauncherBuild(file, version, async (number, commit) => {
     await commit()
-    assert.deepEqual(await load(file), { schema: 1, version, buildVersion: number })
+    const [major, minor, patch] = number.split('.').map(Number)
+    const legacySerial = major * 65535 ** 2 + minor * 65535 + patch
+    assert.deepEqual(await load(file), { schema: 2, version, legacySerial })
     return number
   })
 }
+
+test('encode the legacy Windows version across component boundaries and reject invalid serials', () => {
+  for (const [serial, value] of [
+    [0, '0.0.0'], [65534, '0.0.65534'], [65535, '0.1.0'], [65535 ** 2 - 1, '0.65534.65534'],
+    [65535 ** 2, '1.0.0'], [4295229441, '1.6.6'], [65535 ** 3 - 1, '65534.65534.65534']
+  ]) assert.equal(legacyBuildVersion(serial), value)
+  for (const serial of [-1, 65535 ** 3, 1.5, NaN, Infinity, null, undefined, '1'])
+    assert.throws(() => legacyBuildVersion(serial))
+})
+
+test('migrate a legacy ledger only at commit, without allocating on a same-version retry', async t => {
+  const file = await fixture(t)
+  const original = await readFile(file)
+  await assert.rejects(issue(file, '1.6.3'), /倒退/)
+  await withLauncherBuild(file, seed.version, async (number, commit) => {
+    assert.equal(number, seed.buildVersion)
+    assert.deepEqual(await readFile(file), original)
+    await commit()
+    assert.deepEqual(await load(file), migrated)
+  })
+  const compact = JSON.stringify(migrated)
+  await writeFile(file, compact)
+  assert.equal(await issue(file, seed.version), seed.buildVersion)
+  assert.equal(await readFile(file, 'utf8'), compact)
+  assert.equal(await issue(file, beta), '1.6.6')
+  assert.deepEqual(await load(file), { schema: 2, version: beta, legacySerial: 4295229441 })
+})
 
 test('increment independently across numeric betas, stable releases and public version jumps', async t => {
   const file = await fixture(t)
@@ -53,6 +83,11 @@ test('carry on 65534 without wrapping the last possible build', async t => {
   await writeFile(file, JSON.stringify({ ...seed, buildVersion: max }))
   await assert.rejects(issue(file, beta), /用尽/)
   assert.equal(await issue(file, seed.version), max)
+  await assert.rejects(issue(file, beta), /用尽/)
+  assert.deepEqual(await load(file), { ...migrated, legacySerial: 65535 ** 3 - 1 })
+  await writeFile(file, JSON.stringify({ ...migrated, legacySerial: 0 }))
+  assert.equal(await issue(file, seed.version), '0.0.0')
+  assert.equal(await issue(file, beta), '0.0.1')
 })
 
 test('failed validation does not allocate, publication failure keeps a retryable allocation', async t => {
@@ -122,7 +157,12 @@ test('fail closed on missing, damaged or noncanonical versions and ledgers', asy
     '{', '{}', ' '.repeat(1025), JSON.stringify({ ...seed, schema: 2 }),
     JSON.stringify({ ...seed, extra: true }), JSON.stringify({ ...seed, version: '1.06.4' }),
     JSON.stringify({ ...seed, buildVersion: beta }), JSON.stringify({ ...seed, buildVersion: '1.6.65535' }),
-    JSON.stringify(seed).replace('{', '{"schema":2,')
+    JSON.stringify(seed).replace('{', '{"schema":2,'),
+    JSON.stringify({ ...migrated, buildVersion: seed.buildVersion }),
+    JSON.stringify({ ...migrated, schema: 1 }), JSON.stringify({ ...migrated, version: '1.06.4' }),
+    JSON.stringify(migrated).replace('{', '{"legacySerial":0,'),
+    ...['-1', '-0', '1.5', '1e2', '1.0', '4295229440.000000001', String(65535 ** 3), '"1"', 'null', 'true']
+      .map(raw => JSON.stringify(migrated).replace(String(migrated.legacySerial), raw))
   ]) {
     await writeFile(file, text)
     await assert.rejects(issue(file, beta), /记录损坏|文件类型或大小异常/)

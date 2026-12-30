@@ -2,8 +2,8 @@ using System.Collections.Concurrent;
 
 namespace Zhuguang;
 
-internal sealed record Command(string Action, string? Invite = null, bool AutoLaunch = false, bool ImportProfile = false,
-    bool AutoUpdate = true, string? Nickname = null, string? UpdateChannel = null);
+internal sealed record Command(string Action, string? Invite = null, bool ImportProfile = false,
+    bool AutoUpdate = true, string? Nickname = null, string? UpdateChannel = null, bool? AutoJoin = null);
 internal sealed record Item(string Id, string Version, bool Changed);
 internal sealed record View
 {
@@ -21,10 +21,10 @@ internal sealed record View
     public string Nickname { get; init; } = "";
     public bool LaunchAfterNickname { get; init; }
     public string NicknameError { get; init; } = "";
-    public bool AutoLaunch { get; init; }
+    public bool AutoJoin { get; init; } = true;
+    public bool CanAutoJoin { get; init; }
     public bool HasProfile { get; init; }
     public bool CanRollback { get; init; }
-    public int Seconds { get; init; }
     public string Message { get; init; } = "";
     public int Completed { get; init; }
     public int Total { get; init; }
@@ -35,7 +35,7 @@ internal sealed record View
     public string AvailableVersion { get; init; } = "";
     public string UpdateChannel { get; init; } = "follow";
     public string HostChannel { get; init; } = "";
-    public string Version => AppUpdates.DisplayVersion;
+    public string Version => AppUpdates.VersionText;
 }
 
 internal sealed class Coordinator(string root, string? profile, HttpClient http, IGame game, Action<View> publish)
@@ -56,14 +56,15 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
     private readonly SettingsStore store = new(root);
     private Preferences? prefs;
     private CancellationTokenSource? operation;
-    private bool initialized, paused, rollbackConfirmed;
+    private bool initialized, rollbackConfirmed, launchedHere;
+    internal event Action<bool>? LaunchedGameChanged;
     private string? source = profile;
     private string? editingProfile;
-    private sealed record ProbeResult(LauncherRelease? Release, string? Host, string? Label);
+    private sealed record ProbeResult(LauncherRelease? Release, string? Host);
     private readonly object probeGate = new();
     private Task<ProbeResult>? probe;
     private LauncherRelease? offered;
-    private string offeredVersion = "", hostChannel = "";
+    private string hostChannel = "";
     internal AppUpdates? Updates { get; set; }
     internal View State { get; private set; } = new();
     internal bool Busy => operation != null;
@@ -103,27 +104,37 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
         var running = game.Running();
         var active = engine.Current();
         if (prefs == null) { Setup(source); return; }
+        // Only migrate a validated binding, never the publisher lookup used by an old shortcut.
+        var migrationFailed = false;
+        if (prefs.LegacyStart)
+        {
+            prefs = prefs with { LegacyStart = false };
+            try { store.Save(prefs); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException
+                or System.Security.Cryptography.CryptographicException) { migrationFailed = true; }
+        }
         // Hold also exists in 1.5 settings, where a failed rollback could set it.
         // Only a committed generation can confirm that a rollback took place.
         rollbackConfirmed = prefs.Hold && active?.RolledBack == true;
-        var auto = prefs.AutoLaunch && !prefs.Hold && !running && Updates?.SuppressStart != true;
         var first = new View
         {
-            Phase = running ? "running" : auto ? "countdown" : rollbackConfirmed ? "rolledBack" : "ready",
+            Phase = running ? "running" : rollbackConfirmed ? "rolledBack" : "ready",
             Bound = true,
             HasProfile = active != null,
             Nickname = CurrentName(active?.ProfilePath),
             Installation = game.Inspect(),
             CanRollback = active?.CanRollback ?? false,
-            AutoLaunch = prefs.AutoLaunch,
+            AutoJoin = prefs.AutoJoin,
+            CanAutoJoin = active?.HasEntry == true,
             AutoUpdate = prefs.AutoUpdate,
-            Seconds = auto ? 5 : 0,
-            Message = running ? "请正常退出游戏后再同步。" : auto ? "启动前将核对服务器要求的模组。" :
-            rollbackConfirmed ? "已暂停自动启动，下次同步会重新应用房主版本。" :
-            prefs.Hold ? "已暂停自动启动，请核对当前档案后再同步。" : "启动前会自动检查模组。"
+            Message = running ? "请正常退出游戏后再同步。" :
+            rollbackConfirmed ? "已回退档案，下次同步会重新应用房主版本。" :
+            prefs.Hold ? "请核对当前档案后再同步。" : "启动前会自动检查模组。"
         };
         if (Updates?.StartupNotice.Length > 0 && !running)
             first = first with { Message = Updates.StartupNotice };
+        if (migrationFailed)
+            first = first with { Message = "旧版启动设置未能清除，请检查本机配置目录的写入权限，暂时避免打开旧版启动器。" };
         if (Updates is { Trial: false } && prefs.AutoUpdate && !running)
             await CheckUpdate(first, false);
         else Show(first);
@@ -135,7 +146,6 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
         {
             probe = null;
             offered = null;
-            offeredVersion = "";
         }
     }
 
@@ -156,7 +166,6 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             {
                 offered = result.Release;
                 hostChannel = result.Host ?? hostChannel;
-                offeredVersion = result.Label ?? offered?.Version ?? "";
                 probe = null;
             }
             return offered;
@@ -169,18 +178,18 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             {
                 var client = new Feed(Invite.Parse(current.Invitation), http, current.UpdateChannel);
                 var release = await updates.Available(client, timeout.Token);
-                return new(release, client.HostChannel ?? "stable", client.OfferedVersion);
+                return new(release, client.HostChannel ?? "stable");
             }
             // The normal mod and device checks still run even if launcher updates are unavailable.
             catch (Exception ex) when (ex is LauncherError or OperationCanceledException or HttpRequestException
                 or IOException or InvalidDataException or UnauthorizedAccessException or FormatException
-                or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException) { return new(null, null, null); }
+                or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException) { return new(null, null); }
         }
     }
 
     private async Task Launch(Preferences current)
     {
-        if (current.AutoUpdate && Updates != null && State.Phase != "countdown")
+        if (current.AutoUpdate && Updates != null)
         {
             using var active = new CancellationTokenSource();
             operation = active;
@@ -198,7 +207,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 if (game.Running()) throw new LauncherError("游戏已在运行，请先正常退出。");
                 if (release != null)
                 {
-                    Show(State with { Phase = "updateChoice", AvailableVersion = offeredVersion, Seconds = 0,
+                    Show(State with { Phase = "updateChoice", AvailableVersion = release.Version,
                         Message = "有新版启动器可用。" });
                     return;
                 }
@@ -214,9 +223,8 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
         if (prefs == null || updates == null || game.Running()) { Show(resume); return; }
         using var active = new CancellationTokenSource();
         operation = active;
-        paused = false;
         ClearOffer();
-        var idle = resume with { Phase = rollbackConfirmed ? "rolledBack" : "ready", Seconds = 0, Completed = 0, Total = 0, AvailableVersion = "" };
+        var idle = resume with { Phase = rollbackConfirmed ? "rolledBack" : "ready", Completed = 0, Total = 0, AvailableVersion = "" };
         try
         {
             Show(idle with { Phase = "updating", Message = "正在检查启动器版本…" });
@@ -259,11 +267,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
     {
         using var active = new CancellationTokenSource();
         operation = active;
-        paused = false;
-        // An inspection must never end by resuming a launch behind the report.
-        var resume = State.Phase == "countdown"
-            ? State with { Phase = "ready", Seconds = 0, Message = "入服检查已取消本次自动启动。" }
-            : State;
+        var resume = State;
         try
         {
             resume = resume with { Preflight = null, Inspecting = false, Installation = game.Inspect() };
@@ -285,13 +289,13 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
     internal async Task Tick()
     {
         if (!initialized || Busy) return;
-        if (State.Phase == "countdown" && !paused)
+        if (State.Phase == "running" && !game.Running())
         {
-            if (State.Seconds <= 1) await Handle(new Command("launch"));
-            else Show(State with { Seconds = State.Seconds - 1 });
-        }
-        else if (State.Phase == "running" && !game.Running())
-        {
+            if (launchedHere)
+            {
+                launchedHere = false;
+                LaunchedGameChanged?.Invoke(false);
+            }
             ClearOffer();
             var exited = State with { Phase = "ready", Nickname = CurrentName(ActiveFolder()), Installation = game.Inspect(),
                 AvailableVersion = "", Message = "游戏已退出，可以重新同步。" };
@@ -299,7 +303,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             exited = State;
             var available = await ProbeUpdate();
             if (ReferenceEquals(State, exited) && !Busy && !game.Running())
-                Show(available == null ? exited : exited with { AvailableVersion = offeredVersion, Message = "发现新版启动器，可在下次启动游戏前更新。" });
+                Show(available == null ? exited : exited with { AvailableVersion = available.Version, Message = "发现新版启动器，可在下次启动游戏前更新。" });
         }
     }
 
@@ -313,8 +317,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
     private void AskName(View view, string path, bool launch)
     {
         editingProfile = path;
-        paused = false;
-        Show(view with { Phase = "nickname", LaunchAfterNickname = launch, Seconds = 0, NicknameError = "",
+        Show(view with { Phase = "nickname", LaunchAfterNickname = launch, NicknameError = "",
             Message = launch ? "填写玩家 ID 后即可继续启动。" : "可在这里修改联机昵称。" });
     }
 
@@ -387,8 +390,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             {
                 if (action.Action == "cancel")
                 {
-                    Remember(prefs with { AutoLaunch = false });
-                    Show(State with { Phase = "ready", AutoLaunch = false, Seconds = 0,
+                    Show(State with { Phase = "ready",
                         Message = "已保留同步结果，未安装引导。下次点「开始游戏」可继续。" });
                 }
                 else if (action.Action == "installLaunch" && State.Installation is { Kind: "missing" } approved)
@@ -403,13 +405,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             if (action.Action == "installLaunch") { Show(State); return; }
             if (action.Action == "cancel")
             {
-                if (Busy) { Cancel(); return; }
-                Show(State with { Phase = "ready", Message = "已取消本次自动启动。", Seconds = 0 });
-                return;
-            }
-            if (action.Action == "pause" || action.Action == "resume")
-            {
-                paused = action.Action == "pause";
+                Cancel();
                 return;
             }
             if (Busy) { Show(State); return; }
@@ -447,34 +443,27 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 await CheckUpdate(State, true);
                 return;
             }
-            if (action.Action == "settings" && prefs != null)
+            if (action.Action == "autoJoin")
             {
-                Remember(prefs with { AutoLaunch = action.AutoLaunch });
-                var stop = State.Phase == "countdown" && !action.AutoLaunch;
-                Show(State with
-                {
-                    AutoLaunch = action.AutoLaunch,
-                    Phase = stop ? "ready" : State.Phase,
-                    Seconds = stop ? 0 : State.Seconds,
-                    Message = stop ? "已关闭自动启动。" : State.Message
-                });
+                if (prefs != null && State.CanAutoJoin && action.AutoJoin is bool enabled)
+                    Remember(prefs with { AutoJoin = enabled });
+                Show(State with { AutoJoin = prefs?.AutoJoin ?? State.AutoJoin });
                 return;
             }
             if (game.Running()) throw new LauncherError("请先正常退出《戴森球计划》，再同步或启动。");
-            if (action.Action == "editNickname" && prefs != null && State.Phase is "ready" or "countdown" or "rolledBack"
+            if (action.Action == "editNickname" && prefs != null && State.Phase is "ready" or "rolledBack"
                 && ActiveFolder() is { } path)
             {
                 AskName(State with { Nickname = CurrentName(path) }, path, false);
                 return;
             }
             if (action.Action == "removeBootstrap" && game is IManagedGame manager
-                && State.Installation is { Managed: true } owned && State.Phase is "ready" or "countdown" or "error" or "rolledBack" or "setup")
+                && State.Installation is { Managed: true } owned && State.Phase is "ready" or "error" or "rolledBack" or "setup")
             {
-                if (prefs != null) Remember(prefs with { AutoLaunch = false });
                 manager.Remove(owned);
                 if (prefs == null) { Setup(source); return; }
-                Show(State with { Phase = "ready", AutoLaunch = false, Seconds = 0, Installation = game.Inspect(),
-                    Message = "已撤销逐光安装的引导并暂停自动启动。模组档案与存档已保留。" });
+                Show(State with { Phase = "ready", Installation = game.Inspect(),
+                    Message = "已撤销逐光安装的引导。模组档案与存档已保留。" });
                 return;
             }
             if (action.Action == "forget" && prefs != null)
@@ -489,7 +478,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 try
                 {
                     Show(State with { Phase = "rollingBack", Message = "正在核对上一个版本…", Completed = 0, Total = 0 });
-                    // Pause across a crash, but restore the original preference on a rejected rollback.
+                    // Restore the original preference on a rejected rollback.
                     // The engine commits the success marker atomically with the active generation.
                     var original = prefs;
                     if (!original.Hold) Remember(original with { Hold = true });
@@ -505,11 +494,11 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                     {
                         Phase = "rolledBack",
                         Nickname = CurrentName(result.ProfilePath),
+                        CanAutoJoin = result.HasEntry,
                         Message = "已保留个人配置。再次同步会重新应用房主版本。",
                         CanRollback = result.CanRollback,
                         Changed = result.Changed,
-                        Mods = [],
-                        Seconds = 0
+                        Mods = []
                     });
                 }
                 finally { operation = null; }
@@ -518,7 +507,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             if (action.Action == "setup" && prefs == null)
             {
                 if (action.ImportProfile && source == null && !State.HasProfile) throw new LauncherError("请先选择要带入的档案。");
-                await Synchronize(new Preferences(action.Invite?.Trim() ?? "", action.AutoLaunch), action.AutoLaunch,
+                await Synchronize(new Preferences(action.Invite?.Trim() ?? "", AutoJoin: action.AutoJoin ?? true), false,
                     action.ImportProfile ? source : null);
             }
             else if (action.Action == "launch" && prefs != null) await Launch(prefs);
@@ -540,16 +529,23 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 "sync" => "sync",
                 "launch" or "installLaunch" or "skipUpdate" => "launch",
                 "saveNickname" when State.LaunchAfterNickname => "launch",
-                "setup" when prefs != null => action.AutoLaunch ? "launch" : "sync",
+                "setup" when prefs != null => "sync",
                 _ => null
             };
             Show(State with { Phase = "error", Bound = prefs != null, Installation = game.Inspect(),
                 Inspecting = false, Preflight = null, Retry = retry,
                 NeedsInvite = State.NeedsInvite || error is InvitationRejected,
                 DeviceBound = State.DeviceBound && error is not (InvitationRejected or FeedUnavailable),
-                AutoLaunch = prefs?.AutoLaunch ?? State.AutoLaunch, Message = message, Seconds = 0 });
+                Message = message });
         }
     }
+
+    // Older Entry profiles can save the preference before their first update.
+    // Only a supported version in this launch's signed manifest may use it.
+    private static bool SupportsAutoJoin(SyncPackage entry) =>
+        entry.Files.Any(f => f.Path == SyncResult.EntryPath) &&
+        Version.TryParse(entry.Version, out var version) && version.Revision == -1 && version.Build >= 0 &&
+        version.ToString(3) == entry.Version && version >= new Version(1, 0, 2) && version != new Version(1, 1, 0);
 
     private async Task Synchronize(Preferences next, bool start, string? import, GameStatus? approved = null)
     {
@@ -569,10 +565,9 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 Bound = true,
                 DeviceBound = false,
                 Retry = null,
-                AutoLaunch = next.AutoLaunch,
+                AutoJoin = next.AutoJoin,
                 AutoUpdate = next.AutoUpdate,
                 Message = "正在验证房主签名和版本清单…",
-                Seconds = 0,
                 Completed = 0,
                 Total = 0,
                 Changed = 0,
@@ -580,7 +575,8 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             });
             var manifest = await client.Fetch(active.Token);
             Device? device = null;
-            if (manifest.Packages.Any(p => p.Id == "Zhuguang-Entry"))
+            var entry = manifest.Packages.FirstOrDefault(p => p.Id == "Zhuguang-Entry");
+            if (entry != null)
             {
                 Show(State with { DeviceBound = false, Message = "正在验证本机入服资格…" });
                 device = await client.BindDevice(active.Token);
@@ -610,6 +606,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 Nickname = CurrentName(result.ProfilePath),
                 Phase = launch ? "launching" : "ready",
                 DeviceBound = device != null,
+                CanAutoJoin = device != null && result.HasEntry,
                 NeedsInvite = false,
                 Installation = installation,
                 HasProfile = true,
@@ -647,16 +644,23 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                     AskName(State with { Nickname = "" }, result.ProfilePath, true);
                     return;
                 }
-                await game.Start(result.ProfilePath);
-                Show(State with { Phase = "running", Message = device != null
+                var autoJoin = next.AutoJoin && synced.CanAutoJoin && entry != null && SupportsAutoJoin(entry)
+                    && Device.Matches(root, invitation);
+                active.Token.ThrowIfCancellationRequested();
+                await game.Start(result.ProfilePath, autoJoin);
+                Show(State with { Phase = "running", Message = autoJoin
+                    ? "游戏进入主菜单后会尝试自动入服。若未加入，可在「多人游戏 → 加入游戏」中手动加入。"
+                    : device != null
                     ? "在「多人游戏 → 加入游戏」确认 " + invitation.Origin.DnsSafeHost + "，密码留空。"
                     : "请在「多人游戏 → 加入游戏」中按房主指引加入。" });
+                launchedHere = true;
+                LaunchedGameChanged?.Invoke(true);
             }
         }
         catch (OperationCanceledException) when (active.IsCancellationRequested)
         {
             if (prefs == null) Setup(source);
-            else Show(State with { Phase = "ready", Message = "已取消同步。", Seconds = 0 });
+            else Show(State with { Phase = "ready", Message = "已取消同步。" });
         }
         finally { operation = null; }
     }

@@ -5,7 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Zhuguang</RootNamespace>
     <AssemblyName>Zhuguang</AssemblyName>
-    <Version>1.6.4-beta.2</Version>
+    <Version>1.6.4-beta.3</Version>
     <Product>逐光启动器</Product>
     <Description>逐光联机模组同步与启动</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -19,12 +19,12 @@
     <WebView2UseWinRT>false</WebView2UseWinRT>
   </PropertyGroup>
   <PropertyGroup Condition="'$(ProtocolVersion)' != ''">
-    <AssemblyVersion>$(ProtocolVersion).0</AssemblyVersion>
-    <FileVersion>$(ProtocolVersion).0</FileVersion>
+    <!-- Legacy parents recheck the ProductVersion prefix on every offline launch. -->
     <InformationalVersion>$(ProtocolVersion)+$(Version)</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="DisplayVersion" Value="$(Version)" />
+    <AssemblyMetadata Include="LegacyUpdateVersion" Value="$(ProtocolVersion)" Condition="'$(ProtocolVersion)' != ''" />
     <AssemblyMetadata Include="Origin" Value="$(TrustedOrigin)" Condition="'$(TrustedOrigin)' != ''" />
     <AssemblyMetadata Include="UpdateKeySHA256" Value="$(UpdateKeySHA256)" Condition="'$(UpdateKeySHA256)' != ''" />
     <ProjectReference Include="../core/Core.csproj"/>

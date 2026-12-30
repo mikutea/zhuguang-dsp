@@ -15,6 +15,9 @@ namespace DysonControl.Bridge
         internal const string ActionReceiptProtocol = "DYSON_CONTROL_ACTION_V1";
         internal const string HeartbeatProtocol = "DYSON_CONTROL_HEARTBEAT_V1";
         internal const string PlayersProtocol = "DYSON_CONTROL_PLAYERS_V1";
+        internal const string PlayerLatencyProtocol = "DYSON_CONTROL_PLAYER_LATENCY_V1";
+        internal const int MaximumLatencyMs = 20000;
+        internal const int LatencyExpiryMs = 15000;
         internal const string PlayerEventsProtocol = "DYSON_CONTROL_PLAYER_EVENTS_V1";
         internal const string PlayerActionsProtocol = "DYSON_CONTROL_PLAYER_ACTIONS_V1";
         internal const string PlayerActionRequestProtocol = "DYSON_CONTROL_PLAYER_ACTION_V1";
@@ -39,6 +42,8 @@ namespace DysonControl.Bridge
             { "protocol", "pluginVersion", "processId", "startedAtUnixMs", "writtenAtUnixMs", "state", "hmac" };
         private static readonly string[] PlayersKeys =
             { "protocol", "sessionId", "writtenAtUnixMs", "sequence", "state", "truncated", "playerCount", "playersJsonB64", "hmac" };
+        private static readonly string[] PlayerLatencyKeys =
+            { "protocol", "sessionId", "processId", "writtenAtUnixMs", "samplesJsonB64", "hmac" };
         private static readonly string[] PlayerEventsKeys =
             { "protocol", "sessionId", "processId", "writtenAtUnixMs", "firstSequence", "lastSequence", "eventCount", "eventsJsonB64", "hmac" };
         private static readonly string[] PlayerActionsKeys =
@@ -126,6 +131,33 @@ namespace DysonControl.Bridge
                 snapshot.State, snapshot.Truncated ? "true" : "false", I(ordered.Count), encoded
             };
             return Serialize(PlayersKeys, values.Concat(new[] { Hmac(secret, values) }).ToArray());
+        }
+
+        internal static string SerializePlayerLatency(string sessionId, int processId, long writtenAtUnixMs,
+            IReadOnlyList<BridgeLatencySample> samples, string secret)
+        {
+            if (!TryCanonicalGuid(sessionId, out _) || processId <= 0 || writtenAtUnixMs <= 0 ||
+                samples == null || samples.Count > MaximumPlayers)
+                throw new InvalidOperationException("Player latency snapshot is invalid.");
+            var rows = new List<string>(samples.Count);
+            string previous = null;
+            foreach (var sample in samples.OrderBy(item => item?.SessionPlayerId, StringComparer.Ordinal))
+            {
+                if (sample == null || !System.Text.RegularExpressions.Regex.IsMatch(sample.SessionPlayerId ?? "", @"\Aplayer-[0-9]{6,12}\z") ||
+                    sample.SessionPlayerId == previous || sample.LatencyMs < 0 || sample.LatencyMs > MaximumLatencyMs ||
+                    sample.MeasuredAtUnixMs <= 0 || sample.MeasuredAtUnixMs > writtenAtUnixMs ||
+                    writtenAtUnixMs - sample.MeasuredAtUnixMs >= LatencyExpiryMs)
+                    throw new InvalidOperationException("Player latency sample is invalid.");
+                previous = sample.SessionPlayerId;
+                rows.Add("{\"sessionPlayerId\":\"" + sample.SessionPlayerId + "\",\"latencyMs\":" + I(sample.LatencyMs) +
+                    ",\"measuredAtUnixMs\":" + I(sample.MeasuredAtUnixMs) + "}");
+            }
+            var values = new[]
+            {
+                PlayerLatencyProtocol, sessionId, I(processId), I(writtenAtUnixMs),
+                Base64Url(Encoding.UTF8.GetBytes("[" + string.Join(",", rows) + "]"))
+            };
+            return Serialize(PlayerLatencyKeys, values.Concat(new[] { Hmac(secret, values) }).ToArray());
         }
 
         internal static string SerializeMetrics(BridgeMetrics metrics, string secret)
@@ -377,6 +409,7 @@ namespace DysonControl.Bridge
         internal string State; internal long StartedAtUnixMs; internal long FinishedAtUnixMs; internal string ErrorCode;
     }
     internal sealed class BridgePlayer { internal string SessionPlayerId; internal string DisplayName; internal long JoinedAtUnixMs; internal string Location; }
+    internal sealed class BridgeLatencySample { internal string SessionPlayerId; internal int LatencyMs; internal long MeasuredAtUnixMs; }
     internal sealed class BridgePlayerSnapshot { internal string SessionId; internal long WrittenAtUnixMs; internal long Sequence; internal string State; internal bool Truncated; internal IReadOnlyList<BridgePlayer> Players; }
     internal sealed class BridgePlayerEvent { internal long Sequence; internal string Type; internal string SessionPlayerId; internal string DisplayName; internal long ObservedAtUnixMs; }
     internal sealed class BridgePlayerEventSnapshot { internal string SessionId; internal int ProcessId; internal long WrittenAtUnixMs; internal IReadOnlyList<BridgePlayerEvent> Events; }

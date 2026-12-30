@@ -6,7 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using DysonControl.Bridge;
 
-internal static class Program
+internal static partial class Program
 {
     private const string Secret = "0123456789abcdef0123456789abcdef0123456789abcdef";
     private static int checks;
@@ -21,6 +21,7 @@ internal static class Program
         Versions();
         PlayerEvents();
         PlayerLifecycle();
+        PlayerLatency();
         Receipts();
         FileStore();
         SaveStability();

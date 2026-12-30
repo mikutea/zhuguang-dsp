@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { main as buildLauncher } from '../../scripts/build-launcher.mjs'
+import { legacyBuildVersion } from '../../server/upgrades/stable.ts'
 import { Api, BepInEx, Nebula } from '../../server/addons/catalog.ts'
 import { buildProfile, unzip, zip } from '../../server/addons/archive.ts'
 import { sha } from '../../server/addons/files.ts'
@@ -202,13 +203,15 @@ test('an optional LAN pair is tied to one origin, route and pair of reviewed plu
   const slot = sha(Buffer.from(config.publicOrigin)).slice(0, 24)
   const marker = value => Buffer.from('zhuguang-lan-v1:' + slot + ':' + value + '!', 'utf16le')
   const route = marker('a'.repeat(64))
-  const attribute = (id, name) => Buffer.from('\x01\x00' + String.fromCharCode(id.length) + id +
-    String.fromCharCode(name.length) + name + '\x051.1.0\x00\x00')
+  const attribute = (id, name, version = '1.1.0') => Buffer.from('\x01\x00' + String.fromCharCode(id.length) + id +
+    String.fromCharCode(name.length) + name + '\x05' + version + '\x00\x00')
   const direct = Buffer.concat([inert('direct'), attribute('org.zhuguang.dsp.direct', 'Zhuguang Direct'), route])
   const entry = Buffer.concat([entryFixture(config.publicOrigin),
     attribute('net.zhuguang.entry', 'Zhuguang Entry'), route])
   const pair = (a, b, version, origin = config.publicOrigin) => checkRoutePair(a, b, origin, version)
   assert.equal(pair(direct, entry), '1.1.0')
+  assert.equal(pair(direct, Buffer.concat([attribute('net.zhuguang.entry', 'Zhuguang Entry', '1.1.1'), route])), '1.1.0')
+  assert.throws(() => pair(direct, Buffer.concat([attribute('net.zhuguang.entry', 'Zhuguang Entry', '1.1.9'), route])), /清单版本/)
   assert.throws(() => pair(direct, entry, '1.0.2'), /清单版本/)
   assert.throws(() => pair(direct, entry, undefined, 'https://room.example.invalid'), /不属于/)
   assert.throws(() => pair(direct, undefined), /一起编译/)
@@ -269,10 +272,11 @@ test('offline Windows single-file build, stage, verify, tamper and refuse overwr
   const sequence = join(root, 'test-sequence.json')
   await writeFile(sequence, JSON.stringify({schema: 1, version: '1.6.3-beta.1', buildVersion: '1.6.5'}))
   await buildLauncher(['build', ...args, '--version', '1.6.3', '--offline'], sequence)
-  assert.deepEqual(JSON.parse(await readFile(sequence)), {schema: 1, version: '1.6.3', buildVersion: '1.6.6'})
+  assert.deepEqual(JSON.parse(await readFile(sequence)), {schema: 2, version: '1.6.3', legacySerial: 4295229441})
   const record = JSON.parse(await readFile(join(out, 'build.json')))
   assert.equal(record.version, '1.6.3')
-  assert.equal(record.buildVersion, '1.6.6')
+  assert.equal(record.buildVersion, undefined)
+  assert.equal(legacyBuildVersion(record.legacySerial), '1.6.6')
   const dir = join(out, 'launcher-release')
   assert.ok(!(await readdir(dir)).includes('signing.key'))
   const members = await unzip(await readFile(join(dir, 'launcher.zip')), 272 * 1024 ** 2)
@@ -287,12 +291,12 @@ test('offline Windows single-file build, stage, verify, tamper and refuse overwr
   // Neither the server nor the Windows host contacts the network or starts the game.
   const input = await prepare(configFile, rulesFile)
   const archive = await readFile(join(dir, 'launcher.zip'))
-  await writeRelease(root, releaseFiles(input, record.version, archive, record.buildVersion))
+  await writeRelease(root, releaseFiles(input, record.version, archive, legacyBuildVersion(record.legacySerial)))
   await writeFile(join(root, 'launcher-release/signing.key'), secret, { flag: 'wx', mode: 0o600 })
   const preview = previewDistribution(input, root)
   const { publicKey } = await preview.status()
   const raw = await preview.manifest()
-  const offer = await preview.launcherUpdate()
+  const offer = await preview.launcherUpdate(undefined, 'follow')
   await writeFile(join(root, 'spki.der'), Buffer.from(publicKey, 'base64url'))
   await writeFile(join(root, 'manifest.json'), raw)
   await writeFile(join(root, 'offer.json'), offer)

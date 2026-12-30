@@ -14,6 +14,7 @@ namespace DysonControl.Bridge
         private readonly BridgeFileStore store;
         private readonly int processId;
         private readonly Func<bool> runtimeReady;
+        private readonly PlayerLatencyPublisher latency;
         private readonly PlayerSessionState state = new PlayerSessionState(NewSessionId());
         private long rosterSequence;
         private long nextPublishAt;
@@ -27,6 +28,7 @@ namespace DysonControl.Bridge
             if (processId <= 0) throw new ArgumentOutOfRangeException(nameof(processId));
             this.processId = processId;
             this.runtimeReady = runtimeReady ?? throw new ArgumentNullException(nameof(runtimeReady));
+            latency = new PlayerLatencyPublisher(store, processId);
             NebulaModAPI.OnMultiplayerGameStarted += OnStarted;
             NebulaModAPI.OnMultiplayerGameEnded += OnEnded;
             NebulaModAPI.OnPlayerJoinedGame += OnJoined;
@@ -39,8 +41,13 @@ namespace DysonControl.Bridge
             dirty = false;
             nextPublishAt = nowUnixMs + 2000;
             var actionsAvailable = false;
-            try { actionsAvailable = PublishAuthoritative(nowUnixMs); }
-            catch { PublishRoster(nowUnixMs, "unavailable", false, Array.Empty<BridgePlayer>()); }
+            var peers = new Dictionary<string, NebulaConnection>(StringComparer.Ordinal);
+            try { actionsAvailable = PublishAuthoritative(nowUnixMs, peers); }
+            catch
+            {
+                peers.Clear();
+                PublishRoster(nowUnixMs, "unavailable", false, Array.Empty<BridgePlayer>());
+            }
             store.WritePlayerActions(BridgeProtocol.SerializePlayerActions(new BridgePlayerActions
             {
                 SessionId = state.SessionId,
@@ -49,6 +56,9 @@ namespace DysonControl.Bridge
                 State = actionsAvailable ? "available" : "unavailable"
             }, store.Secret));
             PublishEvents(nowUnixMs);
+            // Hand off only after the authoritative roster, actions and events are complete.
+            try { latency.Publish(state.SessionId, nowUnixMs, peers); }
+            catch { /* Optional telemetry must not change readiness or player actions. */ }
         }
 
         internal string SessionId => state.SessionId;
@@ -99,7 +109,7 @@ namespace DysonControl.Bridge
             return !server.Players.Connected.ContainsKey(target.Connection);
         }
 
-        private bool PublishAuthoritative(long nowUnixMs)
+        private bool PublishAuthoritative(long nowUnixMs, Dictionary<string, NebulaConnection> peers)
         {
             var session = NebulaModAPI.MultiplayerSession;
             if (!NebulaModAPI.IsMultiplayerActive || session == null)
@@ -134,6 +144,7 @@ namespace DysonControl.Bridge
             {
                 var data = pair.Value.Data;
                 var entry = state.Observed(data, fallback => PlayerText.DisplayName(data.Username, fallback), nowUnixMs);
+                if (!truncated && pair.Key is NebulaConnection peer) peers[entry.SessionPlayerId] = peer;
                 rows.Add(new BridgePlayer
                 {
                     SessionPlayerId = entry.SessionPlayerId,
@@ -237,6 +248,7 @@ namespace DysonControl.Bridge
         {
             if (disposed) return;
             disposed = true;
+            latency.Dispose();
             NebulaModAPI.OnMultiplayerGameStarted -= OnStarted;
             NebulaModAPI.OnMultiplayerGameEnded -= OnEnded;
             NebulaModAPI.OnPlayerJoinedGame -= OnJoined;

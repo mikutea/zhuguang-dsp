@@ -13,6 +13,7 @@ import { steamActionSchema } from './steam/index.js'
 import { Sessions } from './auth.js'
 import { settingsSchema, safeMessage, Problem } from './config.js'
 import { Control } from './control.js'
+import { playerLatency } from './host/latency.js'
 import type { Distribution } from './distribution.js'
 import { devicePath } from './entry.js'
 import { Launcher, playerRoutes } from './launcher.js'
@@ -281,6 +282,12 @@ export async function buildServer(control: Control, webDir?: string, runtime?: R
     return ok({ ...snapshot, ...admission.pendingSummary() })
   }
   server.get('/api/overview', async () => overview())
+  server.get('/api/player-latency', async req => {
+    const host = control.latestSample
+    const result = await playerLatency(control.config.host, host)
+    auth.guard(req)
+    return ok(host === control.latestSample ? result : { samples: [] })
+  })
   server.post('/api/refresh', async () => {
     await control.refresh()
     return overview()

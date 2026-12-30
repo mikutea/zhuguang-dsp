@@ -102,7 +102,7 @@ function run(program, args, env = {}) {
   requireThat(!result.error && result.status === 0, basename(program) + ' 执行失败。请检查前面的诊断信息。')
 }
 
-function inspectExe(path, version, buildVersion) {
+function inspectExe(path, version, buildVersion, allowLegacy = false) {
   // Read PE version resources without running the player executable.
   const ps = join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe')
   run(ps, ['-NoProfile', '-NonInteractive', '-Command', [
@@ -110,8 +110,8 @@ function inspectExe(path, version, buildVersion) {
     '$v=[Diagnostics.FileVersionInfo]::GetVersionInfo($env:ZG_IMAGE)',
     'if ($v.OriginalFilename -cne "Zhuguang.dll" -or $v.ProductName -cne "逐光启动器" -or $v.ProductVersion.Split("+")[0] -cne $env:ZG_BUILD) { exit 1 }',
     'if ($env:ZG_VERSION -cne $env:ZG_BUILD -and $v.ProductVersion -cne ($env:ZG_BUILD+"+"+$env:ZG_VERSION)) { exit 1 }',
-    'if ($v.FileVersion -cne ($env:ZG_BUILD+".0")) { exit 1 }'
-  ].join(';')], { ZG_IMAGE: path, ZG_VERSION: version, ZG_BUILD: buildVersion })
+    'if ($v.FileVersion -cne ($env:ZG_VERSION.Split("-")[0]+".0") -and !($env:ZG_LEGACY -eq "1" -and $v.FileVersion -ceq ($env:ZG_BUILD+".0"))) { exit 1 }'
+  ].join(';')], { ZG_IMAGE: path, ZG_VERSION: version, ZG_BUILD: buildVersion, ZG_LEGACY: allowLegacy ? '1' : '0' })
 }
 
 // Include notices from exactly the packages resolved for this publish. Never
@@ -204,7 +204,7 @@ async function build(command, args, scratch, sequence) {
       await commit()
       await mkdir(out, { mode: 0o700 })
       await writeFile(join(out, name), archive, { flag: 'wx', mode: 0o600 })
-      console.log(name + ' · 构建 ' + buildVersion + ' · SHA-256 ' + hash(archive))
+      console.log(name + ' · SHA-256 ' + hash(archive))
     })
   }
   const siteOptions = { manifest: string, site: string, 'public-key': string, 'key-dir': string }
@@ -217,6 +217,7 @@ async function build(command, args, scratch, sequence) {
   requireThat(values.config && (command === 'check' || (values.out && /^[a-f0-9]{64}$/.test(values.pin))) &&
     (command !== 'build' || values.version), usage)
   const { prepare, releaseFiles, verifyFeed, writeRelease } = await import('../launcher/catalog/prepare.mjs')
+  const { legacyBuildVersion, legacySerialFor } = await import('../server/upgrades/stable.ts')
   const out = command !== 'check' && await privateDestination(values.out)
   const writes = command === 'build' || command === 'stage'
   if (writes) requireThat(!await stat(out), '输出目录已存在，请使用新目录。')
@@ -257,7 +258,8 @@ async function build(command, args, scratch, sequence) {
       requireThat(archive && record.sha256 === hash(archive) && record.pin === values.pin &&
         record.origin === inputs.origin, '站点、签名公钥指纹或发行包与构建记录不匹配。')
       version = record.version
-      buildVersion = record.buildVersion ?? version
+      requireThat(!('legacySerial' in record && 'buildVersion' in record), '重复的旧协议记录。')
+      buildVersion = 'legacySerial' in record ? legacyBuildVersion(record.legacySerial) : record.buildVersion ?? version
       requireThat((record.kind === 'site') === !!template && (!template ||
         (version === template.version && buildVersion === template.buildVersion && template.archive.equals(archive))),
       '请使用首次暂存时的签名清单、原始 Site ZIP 和本站公钥复验。')
@@ -278,7 +280,7 @@ async function build(command, args, scratch, sequence) {
           /^licenses\/[A-Za-z0-9_.-]+\.(?:txt|md)$/.test(name)), '玩家 ZIP 的成员或大小异常。')
       const image = join(scratch, 'Zhuguang.exe')
       await writeFile(image, exe, { flag: 'wx' })
-      inspectExe(image, version, buildVersion)
+      inspectExe(image, version, buildVersion, command === 'verify')
     }
     const packages = await verifyFeed(inputs, files, scratch)
     console.log('已核对客户端分发与更新签名，共 ' + packages.length + ' 个客户端包。')
@@ -286,7 +288,7 @@ async function build(command, args, scratch, sequence) {
       if (commit) await commit()
       await mkdir(out, { mode: 0o700 })
       await writeRelease(out, files)
-      const record = { origin: inputs.origin, version, ...buildVersion !== version && { buildVersion },
+      const record = { origin: inputs.origin, version, ...buildVersion !== version && { legacySerial: legacySerialFor(buildVersion) },
         pin: values.pin, sha256: hash(archive),
         ...template && { kind: 'site' } }
       await writeFile(join(out, 'build.json'), JSON.stringify(record, null, 2) + '\n', { flag: 'wx', mode: 0o600 })

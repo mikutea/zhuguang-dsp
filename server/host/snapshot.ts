@@ -13,7 +13,7 @@ import {
   type Row
 } from './protocol.js'
 
-const id = z.string().regex(/^player-[0-9]{6,12}$/u)
+export const sessionPlayerId = z.string().regex(/^player-[0-9]{6,12}$/u)
 const session = z.string().regex(/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u)
 const display = z
   .string()
@@ -28,7 +28,7 @@ const eventList = z
       sequence: timestamp,
       type: z.enum(['join', 'leave', 'firstObserved']),
       displayName: display,
-      sessionPlayerId: id,
+      sessionPlayerId,
       observedAtUnixMs: timestamp
     })
   )
@@ -36,7 +36,7 @@ const eventList = z
 const playerList = z
   .array(
     z.strictObject({
-      sessionPlayerId: id,
+      sessionPlayerId,
       displayName: display,
       online: z.literal(true),
       joinedAtUnixMs: timestamp,
@@ -45,7 +45,7 @@ const playerList = z
   )
   .max(64)
 
-function decode(text: string): unknown {
+export function decode(text: string): unknown {
   const bytes = Buffer.from(text, 'base64url')
   check(bytes.toString('base64url') === text)
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
@@ -74,7 +74,7 @@ function history(row: Row<'player-events'>, process: Identity | null) {
   return { sessionId, events, written }
 }
 
-function roster(row: Row<'players'>, proc: Identity): HostPlayer[] {
+export function roster(row: Row<'players'>, proc: Identity): HostPlayer[] {
   fresh(row, proc)
   const sid = session.parse(row.sessionId)
   check(integer(row.sequence) > 0 && row.state === 'active' && row.truncated === 'false')
@@ -182,7 +182,7 @@ export async function snapshot(paths: BridgePaths, proc: Identity | null): Promi
       !players.list.length &&
       batch.written === integer(players.row.writtenAtUnixMs) &&
       metrics?.quiet &&
-      versions?.bridge === '0.1.7' &&
+      (versions?.bridge === '0.1.7' || versions?.bridge === '0.1.8') &&
       versions.nebula === '0.9.27.3'
     ) {
       status.idleFrame = { rosterSession: sid, rosterAt: batch.written, ...metrics.quiet }

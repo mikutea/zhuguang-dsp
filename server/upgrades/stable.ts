@@ -12,6 +12,14 @@ export const stableVersion = z
   .max(17)
   .regex(/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/)
   .refine(v => v.split('.').every(n => Number(n) <= 65534))
+// Reversible encoding for old three-part update readers. This is not a release ordering key.
+export function legacySerialFor(buildVersion: string) {
+  return stableVersion.parse(buildVersion).split('.').reduce((n, part) => n * 65535 + Number(part), 0)
+}
+export function legacyBuildVersion(serial: number) {
+  const n = z.int().min(0).lt(65535 ** 3).parse(serial)
+  return [Math.floor(n / 65535 ** 2), Math.floor(n / 65535) % 65535, n % 65535].join('.')
+}
 // A local installation or site may run a beta. Signed update offers remain stable-only.
 export const displayVersion = z
   .string()

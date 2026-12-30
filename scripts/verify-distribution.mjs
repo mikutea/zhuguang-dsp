@@ -9,6 +9,7 @@ import { read, safe, sha } from '../server/addons/files.ts'
 import { inspectSiteArchive } from '../server/siteArchive.ts'
 import { inspectSlot, stageSlot } from '../server/upgrades/slots.ts'
 import { maxEnvelope, verifyAsset, verifyStable } from '../server/upgrades/stable.ts'
+import { legacyBuildVersion, parseLauncherLedger } from './launcher-build.mjs'
 
 assert.equal(process.argv.length, 3, 'Pass a fresh directory containing exactly the five release assets')
 const source = resolve(process.argv[2])
@@ -44,9 +45,11 @@ for (const [kind, asset] of Object.entries(info.assets)) {
     const files = await inspectSiteArchive(raw, version)
     assert(!files.has('site.json'))
     const marker = JSON.parse(files.get('site-template.json'))
-    const sequence = JSON.parse(await readFile(new URL('../launcher/build-sequence.json', import.meta.url)))
+    const sequence = parseLauncherLedger(await read(new URL('../launcher/build-sequence.json', import.meta.url), 1024))
     assert.equal(marker.schema, 2)
-    assert.deepEqual(sequence, { schema: 1, version, buildVersion: marker.buildVersion })
+    assert.equal(sequence.schema, 2)
+    assert.equal(sequence.version, version)
+    assert.equal(marker.buildVersion, legacyBuildVersion(sequence.legacySerial))
     console.log('Site', version, files.size, 'generic files, no publisher binding')
   } else {
     const files = await unzip(raw, 192 * 1024 ** 2)

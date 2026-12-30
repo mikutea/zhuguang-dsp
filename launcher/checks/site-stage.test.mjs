@@ -9,7 +9,7 @@ import { buildProfile, unzip, zip } from '../../server/addons/archive.ts'
 import { fixture, header } from '../../server/addons/fixtures/bootstrap.ts'
 import { sha } from '../../server/addons/files.ts'
 import { genericSiteArchive } from '../../server/fixtures/siteArchive.ts'
-import { assetName, spki } from '../../server/upgrades/stable.ts'
+import { assetName, legacySerialFor, spki } from '../../server/upgrades/stable.ts'
 
 const repo = resolve(import.meta.dirname, '../..')
 const cli = join(repo, 'scripts/build-launcher.mjs')
@@ -146,7 +146,8 @@ test('stage and verify a signed stable label independently of its lower numeric 
   const record = JSON.parse(originalBuild)
   const meta = JSON.parse(await readFile(releaseFile))
   assert.equal(record.version, version)
-  assert.equal(record.buildVersion, buildVersion)
+  assert.equal(record.buildVersion, undefined)
+  assert.equal(record.legacySerial, legacySerialFor(buildVersion))
   assert.equal(meta.version, buildVersion)
   assert.equal(meta.displayVersion, version)
   assert.equal(meta.sha256, sha(archive))
@@ -155,10 +156,12 @@ test('stage and verify a signed stable label independently of its lower numeric 
   assert.equal(verified.status, 0, verified.stderr)
 
   // Neither local record can override the pair authenticated by the author.
-  for (const change of [{ version: '2.0.1' }, { buildVersion: undefined }, { buildVersion: '1.6.6' }]) {
+  for (const change of [{ version: '2.0.1' }, { legacySerial: undefined }, { buildVersion }, { legacySerial: record.legacySerial + 1 }]) {
     await writeFile(buildFile, JSON.stringify({ ...record, ...change }, null, 2) + '\n')
     assert.equal(verify().status, 1, 'changed build record')
   }
+  await writeFile(buildFile, JSON.stringify({ ...record, legacySerial: undefined, buildVersion }))
+  assert.equal(verify().status, 0, 'prior release records stay readable')
   await writeFile(buildFile, originalBuild)
   for (const change of [{ displayVersion: '2.0.1' }, { version: '1.6.6' }]) {
     await writeFile(releaseFile, JSON.stringify({ ...meta, ...change }, null, 2) + '\n')

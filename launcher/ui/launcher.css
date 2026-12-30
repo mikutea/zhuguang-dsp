@@ -87,7 +87,8 @@ button:focus-visible,input:focus-visible {outline:2px solid var(--gold);outline-
 .check input:checked {border-color:var(--gold);background:var(--gold)}
 .check input:checked::before {content:'';width:.56em;height:.29em;border:solid #26324a;border-width:0 0 .15em .15em;transform:translateY(-.06em) rotate(-45deg)}
 .launch-slot {text-align:center}
-.launch-slot .check {justify-content:center}
+.launch-slot .join-option {justify-self:center;justify-content:center;min-height:1.85em;color:#f4f6ff}
+.join-option:hover,.join-option:focus-within {color:var(--gold)}
 .start {
   position:relative;isolation:isolate;
   width:100%;height:clamp(60px,6.55vw,98px);
@@ -241,7 +242,7 @@ p.notice {margin-top:1em}
   .binding,.dashboard,.binding .launch-slot {grid-template-columns:1fr;gap:1em}
   .binding .launch-slot {margin-top:.3em;gap:.6em}
   .binding .start {grid-column:1}
-  .binding .check {justify-content:center}
+  .binding>.slot>.check {justify-content:center}
   .slot {gap:.4em}
   .dock {padding-top:5em}
   .label {font-size:1em}

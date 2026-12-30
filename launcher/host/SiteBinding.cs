@@ -138,7 +138,7 @@ internal sealed record SiteBinding(string Origin, string Pin)
             var path = Path.Join(Path.GetDirectoryName(exe), FileName);
             Plain(path, false);
             using var input = File.OpenRead(path);
-            site = Read(input, input.Length, AppUpdates.VersionText);
+            site = Read(input, input.Length, AppUpdates.LegacyVersion);
         }
         var root = Invite.SiteFolder(local, site.Origin);
         if (embedded == null && !child)

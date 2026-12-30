@@ -143,7 +143,7 @@ def bridge(files, folder):
     data=read(folder/"DysonControlBridge.dll")
     manifest=read(folder/"bridge-manifest.json")
     meta=json.loads(manifest)
-    check(meta["pluginVersion"]=="0.1.7" and meta["dll"]["sha256"]==sha(data) and
+    check(meta["pluginVersion"]=="0.1.8" and meta["dll"]["sha256"]==sha(data) and
           meta["dll"]["bytes"]==len(data) and len(meta["references"])==9 and
           set(meta)=={"schema","pluginVersion","dll","references","builtAtUtc"} and
           all(set(ref)=={"name","file","assemblyVersion","bytes","sha256"} and ":" not in ref["file"]

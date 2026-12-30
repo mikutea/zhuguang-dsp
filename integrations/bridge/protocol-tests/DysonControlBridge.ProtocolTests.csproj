@@ -9,12 +9,14 @@
     <AssemblyName>DysonControlBridge.ProtocolTests</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Program.cs;MetricsRuntimeStubs.cs" />
+    <Compile Include="Program.cs;MetricsRuntimeStubs.cs;PlayerLatencyTests.cs;PlayerRuntimeStubs.cs" />
     <Compile Include="..\BridgeProtocol.cs" Link="BridgeProtocol.cs" />
     <Compile Include="..\BridgeFileStore.cs" Link="BridgeFileStore.cs" />
     <Compile Include="..\DirectoryIdentity.cs" Link="DirectoryIdentity.cs" />
     <Compile Include="..\SaveVerification.cs" Link="SaveVerification.cs" />
     <Compile Include="..\PlayerSessionState.cs" Link="PlayerSessionState.cs" />
+    <Compile Include="..\PlayerLatencyPublisher.cs" Link="PlayerLatencyPublisher.cs" />
+    <Compile Include="..\PlayerRosterPublisher.cs" Link="PlayerRosterPublisher.cs" />
     <Compile Include="..\MetricsPublisher.cs" Link="MetricsPublisher.cs" />
   </ItemGroup>
 </Project>

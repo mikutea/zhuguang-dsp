@@ -7,8 +7,8 @@ import type { Command, LauncherState } from '../ui/bridge.js'
 
 const base: LauncherState = {
   type: 'state', site: 'room.example.invalid', phase: 'ready', bound: true, deviceBound: true,
-  autoLaunch: false, autoUpdate: true, hasProfile: true, canRollback: true,
-  profile: '', seconds: 0, message: '', completed: 0, total: 0, changed: 0,
+  autoJoin: true, canAutoJoin: true, autoUpdate: true, hasProfile: true, canRollback: true,
+  profile: '', message: '', completed: 0, total: 0, changed: 0,
   game: '', mods: [], version: '1.6.0'
 }
 
@@ -43,16 +43,25 @@ function screen(overrides: Partial<LauncherState>) {
   }
 }
 
+test('automatic join is offered on bound profiles with no automatic game launch', () => {
+  assert.doesNotMatch(screen({}).html, /自动启动游戏|倒计时|立即启动/)
+  assert.match(screen({}).html, /开始游戏.*游戏启动后自动入服/)
+  assert.match(screen({}).html, /type="checkbox" checked=""\/>游戏启动后自动入服/)
+  assert.match(screen({ autoJoin: false }).html, /type="checkbox"\/>游戏启动后自动入服/)
+  for (const opts of [{ bound: false }, { canAutoJoin: false }, { phase: 'running' as const }])
+    assert.doesNotMatch(screen(opts).html, /游戏启动后自动入服/)
+})
+
 test('player ID can be set or edited while idle and is hidden while running', () => {
   assert.deepEqual(screen({}).click('设置玩家 ID'), [{ action: 'editNickname' }])
   assert.deepEqual(screen({ nickname: '星河' }).click('玩家 ID 星河'), [{ action: 'editNickname' }])
   assert.doesNotMatch(screen({ phase: 'running', nickname: '星河' }).html, /设置玩家 ID|星河/)
 })
 
-test('retry preserves manual sync even when automatic launch is enabled', () => {
-  for (const autoLaunch of [true, false]) {
-    assert.deepEqual(screen({ autoLaunch }).click('仅同步模组'), [{ action: 'sync' }])
-    const failed = screen({ phase: 'error', retry: 'sync', autoLaunch })
+test('retry preserves manual sync even when automatic join is enabled', () => {
+  for (const autoJoin of [true, false]) {
+    assert.deepEqual(screen({ autoJoin }).click('仅同步模组'), [{ action: 'sync' }])
+    const failed = screen({ phase: 'error', retry: 'sync', autoJoin })
     assert.deepEqual(failed.click('重试同步'), [{ action: 'sync' }])
     assert.doesNotMatch(failed.html, /重试启动|重新尝试/)
   }

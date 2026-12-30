@@ -68,7 +68,7 @@ internal static class SiteChecks
         Assert(first.Site == expected && !first.MayOpenCache, "portable file alone must never enable cached updates");
         Refused(() => SiteBinding.Resolve(local, exe, true, null), "loose sidecar as update source");
         var store = new SettingsStore(first.Root);
-        var credential = new Preferences(Code(origin, pub), false);
+        var credential = new Preferences(Code(origin, pub));
         store.Save(credential);
         File.WriteAllText(path, Binding(origin, other));
         var second = Directory.CreateDirectory(Path.Join(local, "copy")).FullName;
@@ -81,7 +81,7 @@ internal static class SiteChecks
         Assert(Open().MayOpenCache && store.Read() == credential, "migration without re-enrollment");
         var otherRoot = Invite.SiteFolder(local, alternate);
         var otherStore = new SettingsStore(otherRoot);
-        var otherCredential = new Preferences(Code(alternate, other), false);
+        var otherCredential = new Preferences(Code(alternate, other));
         otherStore.Save(otherCredential);
         File.WriteAllText(path, Binding(alternate, other));
         Refused(() => Open(), "existing shortcut switched to another enrolled site");

@@ -17,6 +17,11 @@ export interface HostPlayer {
   planet: string | null
 }
 
+/** Successful measurements only. Age is relative to the server clock at read time. */
+export interface PlayerLatency {
+  samples: { id: HostPlayer['id']; latencyMs: number; ageMs: number }[]
+}
+
 export interface HostPlayerEvent {
   sessionId: string
   sequence: number

@@ -22,7 +22,7 @@ if(!$paired -and ($PSBoundParameters.ContainsKey('LanPort') -or $PSBoundParamete
     throw 'Specify the trusted LAN address or omit all LAN options.'
 }
 $directVersion='1.0.2'
-$entryVersion='1.0.0'
+$entryVersion='1.0.2'
 $route=''
 $adapterHash=''
 if($paired) {
@@ -48,7 +48,8 @@ if($paired) {
     }
     $mac=[Net.NetworkInformation.PhysicalAddress]::Parse(($LanAdapterMac -replace '[:-]','').ToUpperInvariant()).GetAddressBytes()
     if(($mac[0] -band 1) -or !($mac | Where-Object {$_ -ne 0})) {throw 'Use a unicast hardware address.'}
-    $directVersion=$entryVersion='1.1.0'
+    $directVersion='1.1.0'
+    $entryVersion='1.1.1'
 } else {
     $TrustedLanAddress=''
 }

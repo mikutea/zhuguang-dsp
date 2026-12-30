@@ -3,11 +3,19 @@ import { lstat, realpath, unlink, writeFile } from 'node:fs/promises'
 import { dirname, relative, resolve } from 'node:path'
 import { z } from 'zod'
 import { atomic, fail, read } from '../server/addons/files.ts'
-import { compareVersions, displayVersion, stableVersion } from '../server/upgrades/stable.ts'
+import { compareVersions, displayVersion, legacyBuildVersion, legacySerialFor, stableVersion } from '../server/upgrades/stable.ts'
+export { legacyBuildVersion }
 
-const ledger = z.strictObject({ schema: z.literal(1), version: displayVersion, buildVersion: stableVersion })
+// The legacy Windows protocol has three components in 0..65534. Its entire range fits in a safe integer.
+const base = 65535
+const limit = base ** 3
+const serial = z.int().min(0).lt(limit)
+const ledger = z.discriminatedUnion('schema', [
+  z.strictObject({ schema: z.literal(1), version: displayVersion, buildVersion: stableVersion }),
+  z.strictObject({ schema: z.literal(2), version: displayVersion, legacySerial: serial })
+])
 
-function parseLedger(bytes) {
+export function parseLauncherLedger(bytes) {
   if (!bytes) fail('缺少启动器构建号记录，请恢复上次发行的记录。')
   const raw = bytes.toString('utf8')
   let value
@@ -20,15 +28,6 @@ function parseLedger(bytes) {
   if (!ledger.safeParse(value).success || JSON.stringify(value) !== raw.replace(/[\t\r\n ]/g, ''))
     fail('启动器构建号记录损坏，请恢复上次发行的记录。')
   return value
-}
-
-function nextBuild(previous) {
-  const parts = previous.split('.').map(Number)
-  for (let i = 2; i >= 0; --i) {
-    if (++parts[i] <= 65534) return parts.join('.')
-    parts[i] = 0
-  }
-  fail('启动器构建号已用尽，不能回绕。')
 }
 
 async function checkDirectory(dir) {
@@ -64,17 +63,21 @@ export async function withLauncherBuild(file, version, work) {
   let pending
   try {
     const before = await read(file, 1024)
-    const previous = parseLedger(before)
+    const previous = parseLauncherLedger(before)
     const order = compareVersions(version, previous.version)
     if (order < 0) fail('启动器公开版本不能倒退。')
-    const buildVersion = order ? nextBuild(previous.buildVersion) : previous.buildVersion
-    const after = order ? Buffer.from(JSON.stringify({ schema: 1, version, buildVersion }, null, 2) + '\n') : before
+    const last = previous.schema === 1 ? legacySerialFor(previous.buildVersion) : previous.legacySerial
+    const legacySerial = last + (order ? 1 : 0)
+    if (legacySerial >= limit) fail('启动器构建号已用尽，不能回绕。')
+    const buildVersion = legacyBuildVersion(legacySerial)
+    const update = order !== 0 || previous.schema === 1
+    const after = update ? Buffer.from(JSON.stringify({ schema: 2, version, legacySerial }, null, 2) + '\n') : before
 
     let committed = false
     async function save() {
       await checkLock()
       if (!(await read(file, 1024))?.equals(before)) fail('构建期间启动器构建号记录已改变。')
-      if (order) await atomic(file, after)
+      if (update) await atomic(file, after)
       await checkLock()
       if (!(await read(file, 1024))?.equals(after)) fail('无法确认启动器构建号记录。')
       committed = true

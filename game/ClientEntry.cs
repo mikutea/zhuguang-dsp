@@ -1,8 +1,11 @@
 using System;
 using System.IO;
+using System.Reflection;
 using BepInEx;
 using HarmonyLib;
 using NebulaModel.Utils;
+using NebulaWorld;
+using NebulaWorld.GameStates;
 using WebSocketSharp;
 
 [BepInPlugin(Id,"Zhuguang Entry",GateSite.EntryVersion)]
@@ -13,6 +16,7 @@ public sealed partial class ZhuguangEntry : BaseUnityPlugin
     private const string Id = "net.zhuguang.entry";
     private const string Direct = "org.zhuguang.dsp.direct";
     private static readonly Uri Site = new Uri(GateSite.Origin);
+    private static BepInEx.Logging.ManualLogSource log;
     [ThreadStatic] private static bool joining;
 
     // Only a paired, opt-in build links the local route. An ordinary site
@@ -22,6 +26,7 @@ public sealed partial class ZhuguangEntry : BaseUnityPlugin
 
     private void Awake()
     {
+        log = Logger;
         Install(new Harmony(Id));
         Logger.LogInfo("Zhuguang device verification ready");
     }
@@ -37,6 +42,89 @@ public sealed partial class ZhuguangEntry : BaseUnityPlugin
         // Keep Client.Start intact. It discovers Nebula packets by calling assembly.
         harmony.Patch(AccessTools.DeclaredMethod(typeof(WebSocket),"Connect",Type.EmptyTypes),
             prefix:new HarmonyMethod(typeof(ZhuguangEntry),"Authenticate") { priority=Priority.Last });
+        try
+        {
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "--zhuguang-auto-join") >= 0)
+                StartupJoin.Install(harmony, menu);
+        }
+        catch { if (log != null) log.LogWarning("Automatic join unavailable. Join manually from Multiplayer."); }
+    }
+
+    private static class StartupJoin
+    {
+        private static MethodInfo multiplayer, showRoom, join;
+        private static FieldInfo lastControl;
+        private static bool pending;
+
+        internal static void Install(Harmony harmony, Type menu)
+        {
+            if (join != null) return;
+            multiplayer = AccessTools.DeclaredMethod(menu, "OnMultiplayerButtonClick", Type.EmptyTypes);
+            showRoom = AccessTools.DeclaredMethod(menu, "OnMultiplayerJoinGameButtonClick", Type.EmptyTypes);
+            join = AccessTools.DeclaredMethod(menu, "JoinGame", new[] { typeof(string), typeof(string) });
+            // The password field is the last control created by Nebula's _OnOpen postfix.
+            // Only test for its presence. Never read the remembered address or password.
+            lastControl = AccessTools.DeclaredField(menu, "passwordInput");
+            if (multiplayer == null || showRoom == null || join == null || lastControl == null)
+                throw new MissingMemberException();
+
+            // An explicit join starts a coroutine before a session exists. Yield to it
+            // immediately, and never re-arm when the player returns to the main menu.
+            var cancel = new HarmonyMethod(typeof(StartupJoin), "Cancel");
+            harmony.Patch(join, prefix:cancel);
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(UIMainMenu), "_OnClose", Type.EmptyTypes), prefix:cancel);
+            harmony.Patch(AccessTools.DeclaredMethod(typeof(UIMainMenu), "_OnUpdate", Type.EmptyTypes),
+                postfix:new HarmonyMethod(typeof(StartupJoin), "OnMenuUpdate"));
+            pending = true;
+        }
+
+        private static void Cancel() { pending = false; }
+
+        private static bool SceneReady(UIRoot root)
+        {
+            // VFPreload.done precedes the splash fade. The demo supplies the lobby's star.
+            return !root.launchSplash.isActiveAndEnabled && DSPGame.MenuDemoLoaded &&
+                (UnityEngine.Object)lastControl.GetValue(null) != null;
+        }
+
+        private static bool Busy()
+        {
+            return Multiplayer.IsDedicated || Multiplayer.IsActive || Multiplayer.IsLeavingGame ||
+                GameStatesManager.DuringReconnect || DSPGame.IsExitting || DSPGame.IsCombatCutscene ||
+                GameMain.errored || (UIFatalErrorTip.instance != null && UIFatalErrorTip.instance.active);
+        }
+
+        private static void OnMenuUpdate(UIMainMenu __instance, bool ___locked)
+        {
+            if (!pending) return;
+            try
+            {
+                var root = UIRoot.instance;
+                if (Busy() || Multiplayer.IsInMultiplayerMenu || Multiplayer.ShouldReturnToJoinMenu ||
+                    !__instance.active || !ReferenceEquals(__instance, root.uiMainMenu) || root.backToMainMenu ||
+                    root.creditsScreen.active || root.updateHistoryWindow.active)
+                {
+                    Cancel();
+                    return;
+                }
+                if (!VFPreload.done || !SceneReady(root)) return;
+                if (___locked) { Cancel(); return; }
+                if (UIMessageBox.activeCount != 0) return;
+                Cancel();
+                // Follow the two normal menu actions so the lobby and the return path on
+                // failure work exactly as for a manual join. Only the target is supplied.
+                multiplayer.Invoke(null, null);
+                if (!Multiplayer.IsInMultiplayerMenu || Busy() || UIMessageBox.activeCount != 0) return;
+                showRoom.Invoke(null, null);
+                if (!Multiplayer.ShouldReturnToJoinMenu || Busy() || UIMessageBox.activeCount != 0) return;
+                join.Invoke(null, new object[] { Site.DnsSafeHost + ":8469", string.Empty });
+            }
+            catch
+            {
+                Cancel();
+                if (log != null) log.LogWarning("Automatic join failed. Join manually from Multiplayer.");
+            }
+        }
     }
 
     internal static void Enter(string __0, int __2, bool __3, ref string __4)

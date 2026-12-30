@@ -38,7 +38,7 @@ function Get-DysonBridgeEvidence([string]$File) {
     Assert-DysonPath $File File
     $assembly = [Reflection.AssemblyName]::GetAssemblyName($File)
     if ([IO.Path]::GetFileName($File) -cne 'DysonControlBridge.dll' -or $assembly.Name -cne 'DysonControlBridge' -or
-        $assembly.Version.ToString() -cne '0.1.7.0') { throw 'Expected the reviewed Bridge 0.1.7 assembly.' }
+        $assembly.Version.ToString() -cne '0.1.8.0') { throw 'Expected the reviewed Bridge 0.1.8 assembly.' }
     return [pscustomobject][ordered]@{
         file = 'DysonControlBridge.dll'
         bytes = [IO.FileInfo]::new($File).Length
@@ -50,7 +50,7 @@ function Assert-DysonBuild([string]$GameRoot, [string]$BridgeDll, [string]$Bridg
     $current = Get-DysonBridgeEvidence $BridgeDll
     if ($current.sha256 -ine $BridgeSha256) { throw 'Incorrect Bridge SHA-256.' }
     $manifest = Read-DysonJson (Join-Path ([IO.Path]::GetDirectoryName($BridgeDll)) 'bridge-manifest.json') 65536
-    if ($manifest.schema -ne 1 -or $manifest.pluginVersion -cne '0.1.7' -or
+    if ($manifest.schema -ne 1 -or $manifest.pluginVersion -cne '0.1.8' -or
         ($manifest.dll | ConvertTo-Json -Compress) -cne ($current | ConvertTo-Json -Compress) -or
         ($manifest.references | ConvertTo-Json -Compress) -cne (Get-DysonReferences $GameRoot | ConvertTo-Json -Compress)) {
         throw 'The Bridge DLL, manifest or game libraries have changed. Build for the target installation again.'

@@ -53,11 +53,11 @@ internal sealed class NativeFeed(string source, string token, bool device) : Htt
         foreach (var invalid in new[] { Code(Invite.TrustedOrigin, other.ExportSubjectPublicKeyInfo()),
                                       Code(wrongPort.Uri.GetLeftPart(UriPartial.Authority), spki) })
         {
-            await app.Handle(new("setup", invalid, false));
+            await app.Handle(new("setup", invalid));
             if (server.requests != 0 || app.State.Bound || app.ActiveFolder() != null)
                 throw new InvalidOperationException("incorrect key or port reached the server");
         }
-        await app.Handle(new("setup", invitation, false));
+        await app.Handle(new("setup", invitation));
         if (app.State.Phase != "ready" || app.State.DeviceBound != requiresDevice || app.State.Mods.Length < 3 ||
             app.State.Mods.Length != manifest.Packages.Length - (requiresDevice ? 2 : 1) ||
             !File.Exists(Path.Join(app.ActiveFolder()!, "BepInEx/plugins/ZhuguangDirect/ZhuguangDirect.dll")) ||

@@ -133,6 +133,7 @@ namespace DysonControl.Bridge
             File.Exists(Path.Combine(playerProcessed, requestId + ".request"));
         internal void WriteHeartbeat(string payload) => AtomicWrite(Path.Combine(root, "heartbeat"), payload);
         internal void WritePlayers(string payload) => AtomicWrite(Path.Combine(root, "players"), payload);
+        internal void WritePlayerLatency(string payload) => AtomicWrite(Path.Combine(root, "player-latency"), payload, 16384);
         internal void WritePlayerEvents(string payload) => AtomicWrite(Path.Combine(root, "player-events"), payload, 196608);
         internal void WritePlayerActions(string payload) => AtomicWrite(Path.Combine(root, "player-actions"), payload);
         internal void WriteMetrics(string payload) => AtomicWrite(Path.Combine(root, "metrics"), payload);

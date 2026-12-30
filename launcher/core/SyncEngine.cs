@@ -3,7 +3,11 @@ namespace Zhuguang;
 public sealed record SyncFile(string Path, string Sha256, long Size, string[] Previous, string[]? Alternatives = null);
 public sealed record SyncPackage(string Id, string Version, string Sha256, long Size, SyncFile[] Files);
 public sealed record SyncProgress(string Message, int Completed, int Total);
-public sealed record SyncResult(string ProfilePath, int Changed, int Preserved, bool CanRollback, bool RolledBack = false);
+public sealed record SyncResult(string ProfilePath, int Changed, int Preserved, bool CanRollback, bool RolledBack = false)
+{
+    public const string EntryPath = "BepInEx/plugins/Zhuguang-Entry/ZhuguangEntry.dll";
+    public bool HasEntry { get; init; }
+}
 
 /// <summary>Only the BepInEx subtree is replicated. The game and the source profile are never destinations.</summary>
 public sealed class SyncEngine(string root, Func<bool> isGameRunning)

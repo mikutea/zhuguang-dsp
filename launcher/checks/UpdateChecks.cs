@@ -27,11 +27,11 @@ internal static class UpdateChecks
         public Task Start(string profile) => throw new InvalidOperationException("No real game in checks");
     }
 
-    private sealed class Server(Invite invite, ECDsa key, byte[] zip, LauncherRelease current) : HttpMessageHandler
+    private sealed class Server(Invite invite, ECDsa key, byte[] zip, LegacyRelease current) : HttpMessageHandler
     {
         internal int Offers, Packages;
         internal bool BadSignature, Corrupt;
-        internal LauncherRelease Release = current;
+        internal LegacyRelease Release = current;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken stop)
         {
             Assert(req.Method == HttpMethod.Get && req.RequestUri?.GetLeftPart(UriPartial.Authority) == Invite.TrustedOrigin &&
@@ -95,7 +95,7 @@ internal static class UpdateChecks
         }
         var raw = Archive(pub);
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        var release = new LauncherRelease(1, "zhuguang-launcher-win-x64", Invite.TrustedOrigin, target.ToString(),
+        var release = new LegacyRelease(1, "zhuguang-launcher-win-x64", Invite.TrustedOrigin, target.ToString(),
             Convert.ToHexStringLower(SHA256.HashData(raw)), raw.Length, now, now + 300);
         var server = new Server(invite, key, raw, release);
         using var http = new HttpClient(server);
@@ -105,7 +105,7 @@ internal static class UpdateChecks
         string Check(bool manual = true) => updates.Check(feed, manual, new Progress<int>(), CancellationToken.None).GetAwaiter().GetResult();
         Assert(JsonSerializer.Deserialize<Preferences>("{\"Invitation\":\"test\",\"AutoLaunch\":false}")!.AutoUpdate, "old settings");
         var store = new SettingsStore(root);
-        store.Save(new Preferences(invitation, false));
+        store.Save(new Preferences(invitation) { LegacyStart = true });
         Coordinator Open()
         {
             var view = new Coordinator(root, null, http, game, _ => { }) { Updates = updates };
@@ -114,13 +114,14 @@ internal static class UpdateChecks
         }
         server.Release = release with { Version = AppUpdates.VersionText };
         var ui = Open();
-        Assert(server.Offers == 1 && ui.State.Phase == "ready" && ui.State.AutoUpdate && !ui.State.AutoLaunch, "bound auto check");
+        Assert(server.Offers == 1 && ui.State.Phase == "ready" && ui.State.AutoUpdate && !store.Read()!.LegacyStart,
+            "bound update check must retire the legacy start preference");
         ui.Handle(new("updatePreference", AutoUpdate: false)).GetAwaiter().GetResult();
         ui = Open();
         Assert(server.Offers == 1 && !ui.State.AutoUpdate, "opt out");
         ui.Handle(new("checkUpdate")).GetAwaiter().GetResult();
         Assert(server.Offers == 2 && !store.Read()!.AutoUpdate, "manual check");
-        store.Save(new Preferences(invitation, true));
+        store.Save(new Preferences(invitation));
         game.Live = true;
         Assert(Open().State.Phase == "running" && server.Offers == 2, "running must skip everything");
         Refused(() => Check(), "game running");
@@ -169,7 +170,7 @@ internal static class UpdateChecks
         {
             // A 1.6.2 parent doesn't understand site.json. Even a correctly signed
             // offer must not let a mismatched binding switch the child or its feed.
-            store.Save(new Preferences(invitation, false, AutoUpdate: false));
+            store.Save(new Preferences(invitation, AutoUpdate: false));
             using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
             var bad = Archive(other.ExportSubjectPublicKeyInfo());
             var wrong = release with { Size = bad.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bad)) };

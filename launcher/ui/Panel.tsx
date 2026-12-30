@@ -196,7 +196,7 @@ export function BootstrapConsent({ send }: { send: Send }) {
           <BootstrapFiles />
           <p>已有文件不会被覆盖，原模组档案和游戏存档保持不变。</p>
           <p>引导默认关闭，直接从 Steam 启动游戏时不会启用。可在「启动器设置」中撤销。</p>
-          <p className="notice">暂不安装会保留同步结果，并暂停自动启动。</p>
+          <p className="notice">暂不安装会保留已同步的模组。</p>
         </div>
         <footer>
           <button type="button" className="button" onClick={cancel}>暂不安装</button>
@@ -248,11 +248,11 @@ export function Panel({
   send: Send
   inspect?: () => void
   go: (page: Page) => void
-  close: (resume?: boolean) => void
+  close: () => void
 }) {
   const dialog = useSheet()
   const confirm = page === 'rollback' || page === 'forget' || page === 'removeBootstrap'
-  const available = ['ready', 'countdown', 'rolledBack', 'error'].includes(state.phase)
+  const available = ['ready', 'rolledBack', 'error'].includes(state.phase)
   const busy = !available && state.phase !== 'running'
   const canRollback = available && state.canRollback
   const canRemove = (available || state.phase === 'setup') && state.installation?.managed && state.installation.kind !== 'busy'
@@ -287,8 +287,8 @@ export function Panel({
               <li>点「仅同步模组」，同步完成后点「开始游戏」。如果缺少联机引导，请确认安装。可在「启动器设置」中撤销逐光安装的引导。</li>
               <li>已有联机昵称会自动沿用。还没取名时，请在启动前设置玩家 ID。之后可在「启动器设置」修改。</li>
               <li>进入「多人游戏 → 加入游戏」，确认房间域名。启用设备验证时密码留空，其他房间按房主说明加入。</li>
-              <li>遇到问题可点「入服检查」，复制房间地址或把检查摘要发给房主。检查会取消本次倒计时，不会绑定设备、安装模组或启动游戏。</li>
-              <li>自动启动默认关闭。开启后，下次打开逐光会先同步模组，再启动游戏。倒计时期间可以取消。</li>
+              <li>遇到问题可点「入服检查」，复制房间地址或把检查摘要发给房主。检查不会绑定设备、安装模组或启动游戏。</li>
+              <li>点击「开始游戏」后，逐光会先同步模组。默认勾选「游戏启动后自动入服」，想手动选服可提前取消。</li>
             </ol>
           ) : page === 'changes' ? (
             <Changes state={state} />
@@ -297,22 +297,10 @@ export function Panel({
               {state.hasProfile && <div className="settings-row name-settings">
                 <div><h3>玩家 ID</h3><p><bdi>{state.nickname || '首次启动前请设置联机昵称'}</bdi></p></div>
                 <button className="button" disabled={!available || state.phase === 'error'}
-                  onClick={() => { if (send({ action: 'editNickname' })) close(false) }}>
+                  onClick={() => { if (send({ action: 'editNickname' })) close() }}>
                   {state.nickname ? '修改玩家 ID' : '设置玩家 ID'}
                 </button>
               </div>}
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={state.autoLaunch}
-                  onChange={event => {
-                    const autoLaunch = event.target.checked
-                    send({ action: 'settings', autoLaunch })
-                  }}
-                  disabled={busy}
-                />
-                以后自动同步并启动游戏
-              </label>
               <div className="settings-row">
                 <div>
                   <label className="check">
@@ -324,7 +312,7 @@ export function Panel({
                   <p>当前版本 {state.version}。{state.autoUpdate === false ? '已关闭自动更新，可手动检查。' : '打开逐光时自动更新，退出游戏后若有新版，下次启动游戏前会询问。'}</p>
                 </div>
                 <button className="button" disabled={!available}
-                  onClick={() => { if (send({ action: 'checkUpdate' })) close(false) }}>
+                  onClick={() => { if (send({ action: 'checkUpdate' })) close() }}>
                   <RefreshCw aria-hidden />检查更新
                 </button>
               </div>
@@ -348,7 +336,7 @@ export function Panel({
               <div className="settings-row">
                 <div>
                   <h3>联机环境</h3>
-                  <p>核对设备、模组和房间地址。检查会取消本次倒计时。</p>
+                  <p>核对设备、模组和房间地址。</p>
                 </div>
                 <button className="button" disabled={!inspect} onClick={inspect}>
                   <ClipboardCheck aria-hidden />入服检查
@@ -366,7 +354,7 @@ export function Panel({
               <div className="settings-row">
                 <div>
                   <h3>回滚档案</h3>
-                  <p>{state.canRollback ? '恢复上一版联机模组，暂停自动启动。' : '暂无可用备份。'}</p>
+                  <p>{state.canRollback ? '恢复上一版联机模组。' : '暂无可用备份。'}</p>
                 </div>
                 <button className="button" disabled={!canRollback} onClick={() => go('rollback')}>
                   <History aria-hidden="true" />回滚档案
@@ -396,12 +384,12 @@ export function Panel({
               {!available && <p className="notice">请先退出游戏并等待同步完成，再更新、回滚或解除绑定。</p>}
             </>
           ) : page === 'rollback' ? (
-            <p>独立档案中的联机模组将恢复到上一个版本，自动启动会暂停。个人文件和原档会保留。再次同步会重新应用房主版本。</p>
+            <p>独立档案中的联机模组将恢复到上一个版本。个人文件和原档会保留。再次同步会重新应用房主版本。</p>
           ) : page === 'removeBootstrap' ? (
             <div className="bootstrap-details">
               <p>仅移除逐光在 Steam 游戏目录中安装的两个引导文件。</p>
               <BootstrapFiles />
-              <p>模组档案和游戏存档会保留，自动启动将暂停。下次通过逐光启动时，若缺少引导，会再次请你确认安装。</p>
+              <p>模组档案和游戏存档会保留。下次通过逐光启动时，若缺少引导，会再次请你确认安装。</p>
             </div>
           ) : (
             <p>解除后需要重新输入邀请才能同步和启动。本机的独立档案和原档都会保留。</p>
@@ -412,7 +400,6 @@ export function Panel({
             <button className="button" onClick={inspect}><ClipboardCheck aria-hidden />入服检查</button>}
           {page === 'help' && !state.bound && canRemove &&
             <button className="button" onClick={() => go('removeBootstrap')}>撤销引导</button>}
-          {state.phase === 'countdown' && <span className="notice">启动倒计时已暂停</span>}
           {confirm ? (
             <>
               <button className="button" onClick={() => go(state.bound ? 'settings' : 'help')}>返回</button>
@@ -420,7 +407,7 @@ export function Panel({
                 className="button danger"
                 disabled={page === 'rollback' ? !canRollback : page === 'removeBootstrap' ? !canRemove : !available}
                 onClick={() => {
-                  if (send({ action: page })) close(false)
+                  if (send({ action: page })) close()
                 }}
               >
                 {page === 'rollback' ? '确认回滚' : page === 'removeBootstrap' ? '确认撤销' : '确认解除绑定'}
@@ -428,7 +415,7 @@ export function Panel({
             </>
           ) : (
             <button className="button" onClick={() => close()}>
-              {state.phase === 'countdown' ? '继续倒计时' : '完成'}
+              完成
             </button>
           )}
         </footer>
