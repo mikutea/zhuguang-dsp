@@ -43,6 +43,12 @@ function screen(overrides: Partial<LauncherState>) {
   }
 }
 
+test('player ID can be set or edited while idle and is hidden while running', () => {
+  assert.deepEqual(screen({}).click('设置玩家 ID'), [{ action: 'editNickname' }])
+  assert.deepEqual(screen({ nickname: '星河' }).click('玩家 ID 星河'), [{ action: 'editNickname' }])
+  assert.doesNotMatch(screen({ phase: 'running', nickname: '星河' }).html, /设置玩家 ID|星河/)
+})
+
 test('retry preserves manual sync even when automatic launch is enabled', () => {
   for (const autoLaunch of [true, false]) {
     assert.deepEqual(screen({ autoLaunch }).click('仅同步模组'), [{ action: 'sync' }])

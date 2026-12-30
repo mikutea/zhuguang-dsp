@@ -15,6 +15,7 @@ export function LaunchButton({ children, sync, ...props }: ComponentProps<'butto
 }
 
 const phases: Record<Phase, string> = {
+  nickname: '等待设置玩家 ID',
   setup: '首次设置', updating: '启动器更新', checking: '正在检查模组', syncing: '正在同步模组', consent: '等待安装确认', ready: '准备启动',
   countdown: '即将启动', launching: '正在启动游戏', running: '游戏运行中', error: '操作未完成',
   rollingBack: '正在回滚档案', rolledBack: '已回滚档案'
@@ -48,6 +49,10 @@ export function Dashboard({ state, send, changes, rebind }: { state: LauncherSta
         {busy && <progress max={100} value={percent} aria-label={updating ? '启动器更新进度' : '同步进度'} />}
         {message && message !== heading && <p>{message}</p>}
         <div className="versions">
+          {state.hasProfile && ['ready', 'countdown', 'rolledBack'].includes(phase) &&
+            <span><button className="rebind-link name-link" onClick={() => send({ action: 'editNickname' })}>
+              {state.nickname ? <>玩家 ID <bdi>{state.nickname}</bdi></> : '设置玩家 ID'}<ChevronRight aria-hidden />
+            </button></span>}
           {state.game && <span>游戏版本 {state.game}</span>}
           <span>启动器版本 {state.version}</span>
           {state.needsInvite && !waiting && !game && phase !== 'consent' ?
@@ -61,7 +66,7 @@ export function Dashboard({ state, send, changes, rebind }: { state: LauncherSta
             {busy ? <><X aria-hidden />{updating ? '本次跳过' : '取消同步'}</> : phases[phase]}
           </button>
         ) : (
-          <LaunchButton sync={retrySync} disabled={game || phase === 'consent'}
+          <LaunchButton sync={retrySync} disabled={game || phase === 'consent' || phase === 'nickname'}
             onClick={() => send({ action: retrySync ? 'sync' : 'launch' })}>
             {counting ? '立即启动' : game || phase === 'consent' ? phases[phase] :
               retrySync ? '重试同步' : retryLaunch ? '重试启动' : '开始游戏'}

@@ -4,7 +4,7 @@ import { CircleAlert, CircleHelp, ChevronRight, FolderOpen, Gamepad2, KeyRound, 
 import { useLauncher, type LauncherState, type Send } from './bridge.js'
 import { Dashboard, LaunchButton } from './Dashboard.js'
 import { Header, Sky, useMotion } from './Scene.js'
-import { BootstrapConsent, EntryCheck, Panel, type Page } from './Panel.js'
+import { BootstrapConsent, EntryCheck, NicknameDialog, Panel, type Page } from './Panel.js'
 import '../../web/src/login.css'
 import './launcher.css'
 
@@ -45,8 +45,10 @@ function Setup({
         event.preventDefault()
         const input = invite.current!
         const value = input.value.trim()
-        if (!value || value.length > 2048) {
-          input.setCustomValidity(value ? '邀请过长，请只复制专属邀请口令' : '请粘贴房主发来的专属邀请')
+        const wrongCode = /^ZGA1\./i.test(value) ? '这是网页查询码，请在官网「查进度」里领取 ZG1. 开头的激活码。'
+          : /^[a-f0-9]{8}$/i.test(value) ? '这是给房主的核对号，请在官网审核通过后领取 ZG1. 开头的激活码。' : ''
+        if (wrongCode || !value || value.length > 2048) {
+          input.setCustomValidity(wrongCode || (value ? '邀请过长，请只复制个人邀请' : '请粘贴 ZG1. 开头的激活码'))
           input.reportValidity()
           return
         }
@@ -65,13 +67,13 @@ function Setup({
       <div className="binding">
         <div className="slot">
           <div className="label">
-            <label htmlFor="invite">专属邀请</label>
+            <label htmlFor="invite">激活码（个人邀请）</label>
             <button type="button" title="首次使用说明" aria-label="首次使用说明" onClick={help}><CircleHelp aria-hidden /></button>
           </div>
           <div className="field" data-invalid={error}>
             <KeyRound aria-hidden />
             <input ref={invite} id="invite" type="password" autoComplete="off" autoCapitalize="off"
-              spellCheck={false} placeholder="粘贴房主发放的个人邀请"
+              spellCheck={false} placeholder="粘贴 ZG1. 开头的激活码"
               aria-describedby={error ? 'setup-error' : undefined}
               onInput={event => { event.currentTarget.setCustomValidity(''); setEditing(true) }}
             />
@@ -136,9 +138,10 @@ function App() {
   const paused = useRef(false)
   const setup = state && (state.phase === 'setup' || (state.phase === 'error' && !state.bound))
   const consent = state?.bound && state.phase === 'consent' && !disconnected
+  const naming = state?.bound && state.phase === 'nickname' && !disconnected
   const inspecting = !disconnected && Boolean(state?.inspecting || state?.preflight)
   const canInspect = state && !disconnected && ['setup', 'error', 'countdown', 'ready', 'running', 'rolledBack'].includes(state.phase)
-  const canConfigure = state?.bound && state.phase !== 'updating' && !setup && !consent && !disconnected
+  const canConfigure = state?.bound && state.phase !== 'updating' && !setup && !consent && !naming && !disconnected
   const showPanel = !inspecting && (canConfigure || (setup && (page === 'help' || page === 'removeBootstrap') && !disconnected)) && page
 
   // A failed or cancelled first sync must keep the player's opt-outs, never the invitation.
@@ -166,7 +169,7 @@ function App() {
     if (send({ action: 'preflight' })) close(false)
   }
 
-  const animateScene = motion.animated && !showPanel && !consent && !inspecting && state?.phase !== 'running'
+  const animateScene = motion.animated && !showPanel && !consent && !naming && !inspecting && state?.phase !== 'running'
   return (
     <div className="theatre launcher" data-motion={motion.animated ? 'on' : 'off'}>
       <Sky animated={animateScene} classic={classic} />
@@ -194,6 +197,7 @@ function App() {
         inspect={canInspect ? inspect : undefined} />}
       {inspecting && state && <EntryCheck state={state} send={send} />}
       {consent && <BootstrapConsent send={send} />}
+      {naming && <NicknameDialog state={state} send={send} />}
     </div>
   )
 }

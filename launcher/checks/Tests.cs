@@ -131,6 +131,7 @@ internal static class Tests
             using var http = new HttpClient(handler);
             BootstrapChecks.Run(Path.Join(test, "boot-fixtures"));
             JoinDefaultsChecks.Run(Path.Join(test, "join-defaults"));
+            PlayerNicknameChecks.Run();
             var cleanGame = new NewGame(Path.Join(test, "从零安装"));
             var source = new TestServer(feed, who, signer);
             using var cleanClient = new HttpClient(source);
@@ -140,6 +141,9 @@ internal static class Tests
             Submit(new("installLaunch"));
             Check(clean.State.Phase == "setup" && cleanGame.Inspect().Kind == "missing", "no unsolicited setup");
             Submit(new("setup", invitation, true, false));
+            Check(clean.State is { Phase: "nickname", LaunchAfterNickname: true } && cleanGame.Starts == 0,
+                "ID before install: " + clean.State.Phase + " " + clean.State.Message);
+            Submit(new("saveNickname", Nickname: "新玩家"));
             Check(clean.State.Phase == "consent" && cleanGame.Starts == 0 && cleanGame.Inspect().Kind == "missing", "opt in required");
             Submit(new("cancel"));
             Check(!clean.State.AutoLaunch && cleanGame.Inspect().Kind == "missing" && clean.State.HasProfile, "decline");
@@ -177,6 +181,8 @@ internal static class Tests
             Clean(new("setup", "invalid", true, false));
             Check(first.State.Phase == "error" && !first.State.Bound && fresh.Starts == 0 && cleanFeed.Downloads == 0, "bad invitation rejected");
             Clean(new("setup", invitation, true, false));
+            Check(first.State.Phase == "nickname" && fresh.Starts == 0, "ID before launch");
+            Clean(new("saveNickname", Nickname: "远航"));
             Check(first.State.Phase == "running" && fresh.Starts == 1 && cleanFeed.Downloads == packets, "clean start " + first.State.Message);
             var config = Path.Join(first.ActiveFolder()!, "BepInEx/config/nebula.cfg");
             Check(File.ReadAllText(config).Contains(who.Origin.DnsSafeHost) && !File.ReadAllText(config).Contains(who.Token), "pre-filled server only");
@@ -217,6 +223,7 @@ internal static class Tests
             Send(new("pause")); bridge.Tick().GetAwaiter().GetResult(); Check(bridge.State.Seconds == 5, "pause");
             Send(new("cancel")); Check(bridge.State.Phase == "ready", "cancel countdown");
             Send(new("launch"));
+            if (bridge.State.Phase == "nickname") Send(new("saveNickname", Nickname: "Voyager"));
             Check(game.Starts == 1 && handler.Downloads == delta && bridge.ActiveFolder() == active, "no delta");
             game.Live = true;
             Send(new("sync")); Check(bridge.ActiveFolder() == active && handler.Downloads == 3, "busy");
@@ -286,6 +293,11 @@ internal static class Tests
                             await Wait("document.body.innerText.includes('准备启动')", "sync only");
                             Check(firstUse.Starts == 0 && firstUse.Inspect().Kind == "missing", "no automatic launch or install");
                             await Tap("开始游戏");
+                            await Wait("document.querySelector('dialog.nickname[open] #nickname')", "set player ID");
+                            Check(firstUse.Starts == 0 && !firstUse.Inspect().Managed, "name before install");
+                            await site.ExecuteScriptAsync("(()=>{const el=document.querySelector('#nickname');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'星河');el.dispatchEvent(new Event('input',{bubbles:true}))})()");
+                            await Shot("nickname");
+                            await Tap("保存并继续");
                             await Wait("document.querySelector('dialog.bootstrap-consent[open]')", "consent");
                             Check(firstUse.Inspect().Kind == "missing", "installed before acceptance");
                             await Task.Delay(270);

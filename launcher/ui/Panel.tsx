@@ -106,6 +106,51 @@ function BootstrapFiles() {
   )
 }
 
+export function NicknameDialog({ state, send }: { state: LauncherState; send: Send }) {
+  const dialog = useSheet()
+  const [value, setValue] = useState(state.nickname ?? '')
+  const [submitted, setSubmitted] = useState<string>()
+  const field = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => { field.current?.select() }, [])
+  const name = value.trim()
+  const problem = /^ZGA?1\./i.test(name) ? '这里填联机昵称，请勿粘贴激活码或查询码。'
+    : name.length > 32 ? '玩家 ID 过长，请缩短后再保存。'
+    : /[<>\\\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value) ? '请去掉尖括号、反斜杠或不可见字符。'
+    : value && !/[^\s\p{Mn}\p{Me}]/u.test(name) ? '请填写可见的联机昵称。' : ''
+  const error = problem || (submitted === name && state.nicknameError)
+  const cancel = () => send({ action: 'cancel' })
+  return (
+    <dialog ref={dialog} className="sheet nickname" aria-labelledby="nickname-title" aria-describedby="nickname-help"
+      onCancel={event => { event.preventDefault(); cancel() }}>
+      <form className="sheet-inner" autoComplete="off" onSubmit={event => {
+        event.preventDefault()
+        if (name && !problem && send({ action: 'saveNickname', nickname: name })) setSubmitted(name)
+      }}>
+        <header>
+          <h2 id="nickname-title">{state.nickname ? '修改' : '设置'}玩家 ID</h2>
+          <button type="button" className="icon-button" aria-label="关闭" onClick={cancel}><X aria-hidden /></button>
+        </header>
+        <div className="sheet-body">
+          <p id="nickname-help">联机时，其他玩家会看到这个昵称。保存后可在「启动器设置」里修改。</p>
+          <label htmlFor="nickname">玩家 ID</label>
+          <div className="name-field" data-invalid={!!error}>
+            <input id="nickname" ref={field} value={value} autoComplete="off" spellCheck={false} autoCapitalize="off"
+              placeholder="给自己取一个联机昵称" aria-invalid={!!error} aria-describedby="nickname-note"
+              onKeyDown={event => { if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault() }}
+              onChange={event => setValue(event.target.value)} />
+            <span aria-hidden>{name.length}/32</span>
+          </div>
+          <p id="nickname-note" role="status" data-invalid={!!error}>{error || '支持中文、英文和数字，无需填写 Steam ID。'}</p>
+        </div>
+        <footer>
+          <button type="button" className="button" onClick={cancel}>{state.launchAfterNickname ? '暂不启动' : '取消'}</button>
+          <button type="submit" className="button" disabled={!name || !!problem}>{state.launchAfterNickname ? '保存并继续' : '保存'}</button>
+        </footer>
+      </form>
+    </dialog>
+  )
+}
+
 export function BootstrapConsent({ send }: { send: Send }) {
   const dialog = useSheet()
   const cancel = () => send({ action: 'cancel' })
@@ -209,13 +254,14 @@ export function Panel({
           {page === 'help' ? (
             <ol className="guide">
               <li>请先安装正版 Steam 版《戴森球计划》，登录 Steam 并退出游戏。无需安装 r2modman。</li>
-              <li>核对窗口左上角的房主站点，粘贴个人邀请。启用设备验证的房间会在首次同步时绑定当前 Windows 账号和设备。</li>
+              <li>核对左上角的房主站点，粘贴 ZG1. 开头的激活码。ZGA1. 开头的查询码仅用于网页查进度。启用设备验证时，首次同步会绑定当前 Windows 账号和设备。</li>
               {state.hasProfile ? (
                 <li>本机已有独立档案，重新绑定后会继续使用该档案并保留原设置。</li>
               ) : (
                 <li>想带入个人模组和汉化，可以选择原模组档案并勾选带入。逐光会使用独立副本。</li>
               )}
               <li>点「仅同步模组」，同步完成后点「开始游戏」。如果缺少联机引导，请确认安装。可在「启动器设置」中撤销逐光安装的引导。</li>
+              <li>已有联机昵称会自动沿用。还没取名时，请在启动前设置玩家 ID。之后可在「启动器设置」修改。</li>
               <li>进入「多人游戏 → 加入游戏」，确认房间域名。启用设备验证时密码留空，其他房间按房主说明加入。</li>
               <li>遇到问题可点「入服检查」，复制房间地址或把检查摘要发给房主。检查会取消本次倒计时，不会绑定设备、安装模组或启动游戏。</li>
               <li>自动启动默认关闭。开启后，下次打开逐光会先同步模组，再启动游戏。倒计时期间可以取消。</li>
@@ -224,6 +270,13 @@ export function Panel({
             <Changes state={state} />
           ) : page === 'settings' ? (
             <>
+              {state.hasProfile && <div className="settings-row name-settings">
+                <div><h3>玩家 ID</h3><p><bdi>{state.nickname || '首次启动前请设置联机昵称'}</bdi></p></div>
+                <button className="button" disabled={!available || state.phase === 'error'}
+                  onClick={() => { if (send({ action: 'editNickname' })) close(false) }}>
+                  {state.nickname ? '修改玩家 ID' : '设置玩家 ID'}
+                </button>
+              </div>}
               <label className="check">
                 <input
                   type="checkbox"

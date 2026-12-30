@@ -26,10 +26,10 @@ function PlayerDesk() {
     <section className="join" aria-labelledby="world">
       <div className="join-kicker"><Orbit size={24}/>戴森球计划<span/>多人联机</div>
       <h1 id="world">{publicName}</h1>
-      <p>提交申请后请保存查询码。房主通过后，用查询码领取个人邀请，再到游戏电脑上同步模组。</p>
+      <p>申请后请私下保存 ZGA1. 开头的查询码。审核通过后，点「查进度」领取 ZG1. 开头的启动器激活码。</p>
       <div className="join-actions">
         <button className="start" onClick={()=>open('apply')}>申请入服 <ArrowRight/></button>
-        <button onClick={()=>open('lookup')}><Search/> 查询进度</button>
+        <button onClick={()=>open('lookup')}><Search/> 查进度 · 领激活码</button>
       </div>
       <div className="join-download">
         {release ? <>

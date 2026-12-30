@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 
 namespace Zhuguang;
 
-internal sealed record Command(string Action, string? Invite = null, bool AutoLaunch = false, bool ImportProfile = false, bool AutoUpdate = true);
+internal sealed record Command(string Action, string? Invite = null, bool AutoLaunch = false, bool ImportProfile = false, bool AutoUpdate = true, string? Nickname = null);
 internal sealed record Item(string Id, string Version, bool Changed);
 internal sealed record View
 {
@@ -17,6 +17,9 @@ internal sealed record View
     public JoinReport? Preflight { get; init; }
     public GameStatus? Installation { get; init; }
     public string Profile { get; init; } = "";
+    public string Nickname { get; init; } = "";
+    public bool LaunchAfterNickname { get; init; }
+    public string NicknameError { get; init; } = "";
     public bool AutoLaunch { get; init; }
     public bool HasProfile { get; init; }
     public bool CanRollback { get; init; }
@@ -51,6 +54,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
     private CancellationTokenSource? operation;
     private bool initialized, paused, rollbackConfirmed;
     private string? source = profile;
+    private string? editingProfile;
     internal AppUpdates? Updates { get; set; }
     internal View State { get; private set; } = new();
     internal bool Busy => operation != null;
@@ -96,6 +100,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             Phase = running ? "running" : auto ? "countdown" : rollbackConfirmed ? "rolledBack" : "ready",
             Bound = true,
             HasProfile = active != null,
+            Nickname = CurrentName(active?.ProfilePath),
             Installation = game.Inspect(),
             CanRollback = active?.CanRollback ?? false,
             AutoLaunch = prefs.AutoLaunch,
@@ -193,7 +198,53 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             else Show(State with { Seconds = State.Seconds - 1 });
         }
         else if (State.Phase == "running" && !game.Running())
-            Show(State with { Phase = "ready", Installation = game.Inspect(), Message = "游戏已退出，可以重新同步。" });
+            Show(State with { Phase = "ready", Nickname = CurrentName(ActiveFolder()), Installation = game.Inspect(), Message = "游戏已退出，可以重新同步。" });
+    }
+
+    // Nebula is the single source of truth. Never put a name in the invitation or the launcher settings.
+    private static string CurrentName(string? path)
+    {
+        try { return path == null ? "" : PlayerNickname.Read(path); }
+        catch (InvalidOperationException) { return ""; } // A write still needs a successful read.
+    }
+
+    private void AskName(View view, string path, bool launch)
+    {
+        editingProfile = path;
+        paused = false;
+        Show(view with { Phase = "nickname", LaunchAfterNickname = launch, Seconds = 0, NicknameError = "",
+            Message = launch ? "填写玩家 ID 后即可继续启动。" : "可在这里修改联机昵称。" });
+    }
+
+    private async Task HandleName(Command action, Preferences current)
+    {
+        var next = State with { Phase = rollbackConfirmed ? "rolledBack" : "ready", NicknameError = "", LaunchAfterNickname = false };
+        if (action.Action == "cancel")
+        {
+            editingProfile = null;
+            Show(next with { Nickname = CurrentName(ActiveFolder()), Message = State.LaunchAfterNickname
+                ? "本次启动已取消，已同步的模组会保留。" : "未修改玩家 ID。" });
+            return;
+        }
+        if (action.Action != "saveNickname") { Show(State); return; }
+        if (game.Running()) throw new LauncherError("请先正常退出游戏，再修改玩家 ID。");
+        var path = ActiveFolder();
+        if (path == null || path != editingProfile) throw new LauncherError("独立档案已切换，请重新打开玩家 ID 设置。");
+        string name;
+        try
+        {
+            PlayerNickname.Write(path, action.Nickname ?? "", State.Nickname);
+            name = PlayerNickname.Read(path);
+        }
+        catch (InvalidOperationException error)
+        {
+            Show(State with { NicknameError = error.Message });
+            return;
+        }
+        editingProfile = null;
+        // Recheck access and the current profile after the user has had the dialog open.
+        if (State.LaunchAfterNickname) await Synchronize(current, true, null);
+        else Show(next with { Nickname = name, Message = "已保存玩家 ID，下次启动游戏时生效。" });
     }
 
     internal async Task Handle(Command action, string? chosen = null)
@@ -209,6 +260,11 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 return;
             }
             if (State.Inspecting || (State.Preflight != null && action.Action != "preflight")) { Show(State); return; }
+            if (!Busy && State.Phase == "nickname" && prefs != null)
+            {
+                await HandleName(action, prefs);
+                return;
+            }
             if (!Busy && State.Phase == "consent" && prefs != null)
             {
                 if (action.Action == "cancel")
@@ -279,6 +335,12 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 return;
             }
             if (game.Running()) throw new LauncherError("请先正常退出《戴森球计划》，再同步或启动。");
+            if (action.Action == "editNickname" && prefs != null && State.Phase is "ready" or "countdown" or "rolledBack"
+                && ActiveFolder() is { } path)
+            {
+                AskName(State with { Nickname = CurrentName(path) }, path, false);
+                return;
+            }
             if (action.Action == "removeBootstrap" && game is IManagedGame manager
                 && State.Installation is { Managed: true } owned && State.Phase is "ready" or "countdown" or "error" or "rolledBack" or "setup")
             {
@@ -316,6 +378,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                     Show(State with
                     {
                         Phase = "rolledBack",
+                        Nickname = CurrentName(result.ProfilePath),
                         Message = "已保留个人配置。再次同步会重新应用房主版本。",
                         CanRollback = result.CanRollback,
                         Changed = result.Changed,
@@ -350,6 +413,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             {
                 "sync" => "sync",
                 "launch" or "installLaunch" => "launch",
+                "saveNickname" when State.LaunchAfterNickname => "launch",
                 "setup" when prefs != null => action.AutoLaunch ? "launch" : "sync",
                 _ => null
             };
@@ -373,6 +437,8 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             Show(State with
             {
                 Phase = "checking",
+                NicknameError = "",
+                LaunchAfterNickname = false,
                 Bound = true,
                 DeviceBound = false,
                 Retry = null,
@@ -412,8 +478,9 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             rollbackConfirmed = false;
             var launch = start && !active.IsCancellationRequested;
             var installation = game.Inspect();
-            Show(State with
+            var synced = State with
             {
+                Nickname = CurrentName(result.ProfilePath),
                 Phase = launch ? "launching" : "ready",
                 DeviceBound = device != null,
                 NeedsInvite = false,
@@ -425,7 +492,13 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 Message = launch ? "正在通过 Steam 启动独立档案…" :
                     seeded ? "已准备联机模组并预填房间地址，可以启动游戏。" :
                     result.Changed == 0 ? "当前联机模组已是房主要求的版本。" : "同步完成，已更新 " + result.Changed + " 个文件。"
-            });
+            };
+            if (launch && synced.Nickname.Length == 0)
+            {
+                AskName(synced, result.ProfilePath, true);
+                return;
+            }
+            Show(synced);
             if (launch)
             {
                 if (installation.Kind == "missing" && game is IManagedGame manager)
@@ -442,6 +515,11 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 }
                 if (installation.Kind != "ready") throw new LauncherError(installation.Summary);
                 active.Token.ThrowIfCancellationRequested();
+                if (PlayerNickname.Read(result.ProfilePath).Length == 0)
+                {
+                    AskName(State with { Nickname = "" }, result.ProfilePath, true);
+                    return;
+                }
                 await game.Start(result.ProfilePath);
                 Show(State with { Phase = "running", Message = device != null
                     ? "在「多人游戏 → 加入游戏」确认 " + invitation.Origin.DnsSafeHost + "，密码留空。"

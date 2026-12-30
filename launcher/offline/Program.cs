@@ -31,6 +31,7 @@ internal static class Tests
             if (args.Length != 0) throw new ArgumentException();
             await Exercise(fixture.FullName);
             JoinDefaultsChecks.Run(Path.Join(fixture.FullName, "addresses"));
+            PlayerNicknameChecks.Run();
         }
         finally
         {
@@ -109,13 +110,35 @@ internal static class Tests
         await reopened.Handle(new("settings", AutoLaunch: true));
         reopened = await Open();
         Require(reopened.State is { Phase: "countdown", Seconds: 5, AutoLaunch: true }, "explicit opt-in must survive restart");
+        for (int i = 0; i < 6; i++) await reopened.Tick();
+        Require(reopened.State is { Phase: "nickname", LaunchAfterNickname: true, Nickname: "" } && game.Starts == 0, "name before autostart");
+        await reopened.Handle(new("launch"));
+        await reopened.Handle(new("saveNickname", Nickname: "  "));
+        Require(reopened.State is { Phase: "nickname", NicknameError.Length: > 0 } && game.Starts == 0, "no bypass");
+        await reopened.Handle(new("cancel"));
+        Require(reopened.State.Phase == "ready" && game.Starts == 0 && !File.ReadAllText(Path.Join(app.ActiveFolder()!, "BepInEx/config/nebula.cfg")).Contains("Nickname ="), "cancel name");
+        reopened = await Open();
         await reopened.Handle(new("settings", AutoLaunch: false));
         Require(reopened.State is { Phase: "ready", Seconds: 0 } && !settings.Read()!.AutoLaunch, "opt-out must cancel countdown");
         Console.WriteLine("PASS default sync only / idle cold start / explicit auto launch and cancellation");
         var current = app.ActiveFolder()!;
         var config = Path.Join(current, "BepInEx", "config", "nebula.cfg");
+        await Send("editNickname");
+        Require(app.State is { Phase: "nickname", LaunchAfterNickname: false }, "manual edit");
+        await app.Handle(new("saveNickname", Nickname: "  星河  "));
+        Require(app.State is { Phase: "ready", Nickname: "星河" } && game.Starts == 0 && (await Open()).State.Nickname == "星河", "persist name only");
+        await Send("editNickname");
+        PlayerNickname.Write(current, "星河二号", "星河");
+        await app.Handle(new("saveNickname", Nickname: "overwritten"));
+        Require(app.State.NicknameError.Length > 0 && PlayerNickname.Read(current) == "星河二号", "external edit protected");
+        await Send("cancel");
+        await Send("editNickname");
+        await app.Handle(new("saveNickname", Nickname: "星河三号"));
+        Require(app.State.Nickname == "星河三号" && game.Starts == 0, "manual rename");
+        Console.WriteLine("PASS nickname required on countdown, cancel, rename, concurrent edits and cold start");
         var ok = await Inspect();
         Require(ok.Rows.All(r => r.Level == "ok"), "expected clean fixture");
+        Require(!JsonSerializer.Serialize(ok).Contains(JsonSerializer.Serialize("星河三号").Trim('"')), "nickname in shared report");
         var text = File.ReadAllText(config);
         File.WriteAllText(config, text.Replace("room.example.invalid", "private-host.invalid") + "\nPassword = private-value");
         Require(Status(await Inspect(), "房间地址") == "地址不同", "existing address");

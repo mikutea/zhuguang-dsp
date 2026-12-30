@@ -23,7 +23,7 @@ body:has(.admission[open]) {overflow: hidden}
   gap: 16px;
 }
 .admission-body {padding: clamp(18px, 5vw, 32px); border-top: 2px solid var(--gold)}
-.admission-heading, .admission-hint, .admission-tools, .admission-secret > div, .admission-verify > div {
+.admission-heading, .admission-hint, .admission-tools, .admission-copy, .admission-ticket-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -42,7 +42,7 @@ body:has(.admission[open]) {overflow: hidden}
   letter-spacing: .055em;
 }
 .admission .round-tool {flex: none}
-.portal .admission p {
+.portal .admission :is(p,.admission-steps) {
   color: #c8d9ee;
   font-size: 15px;
   line-height: 1.75;
@@ -108,23 +108,48 @@ body:has(.admission[open]) {overflow: hidden}
 }
 .admission-primary::before {content: ''; position: absolute; inset: 3px; border: 1px solid #855c2e63}
 .portal .admission-primary:hover:enabled {box-shadow: 0 3px 20px #ffbe5e36; background: #ffdf9e}
-.portal .admission-link, .admission-secret button:not(.admission-primary),
-.admission-verify button, .admission-tools button {
+.portal .admission-link, .admission-copy button:not(.admission-primary),
+.admission-fold button, .admission-tools button {
   min-height: 44px;
   color: var(--gold);
   font-size: 15px;
 }
 .portal .admission-link {justify-self: center; margin: -6px 0 -10px}
-.admission-backup {border-top: 1px solid #a1caff40; padding-top: 10px}
-.admission-backup summary {cursor: pointer; padding: 8px 0; color: #c8d9ee; font-size: 15px}
-.admission-backup summary:hover {color: var(--gold)}
-.portal .admission-backup p {font-size: 14px; margin-top: 8px}
-.admission-backup .admission-clear {color: #c8d9ee; font-size: 14px; min-height: 40px}
-.admission-backup .admission-clear:hover {color: var(--gold)}
-.portal .admission :is(.admission-link,.admission-tools button,.admission-secret button:not(.admission-primary),.admission-verify button):hover:enabled {
+.portal .admission :is(.admission-link,.admission-tools button,.admission-copy button:not(.admission-primary),.admission-fold button):hover:enabled {
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+.admission-ticket, .admission-secret, .admission-help {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.admission-ticket {
+  padding: clamp(12px, 3vw, 16px);
+  background: #16386161;
+  border: 1px solid #95bcf15c;
+  border-radius: 5px;
+}
+.admission-ticket-title {flex-wrap: wrap; color: #f2f7ff}
+.admission-ticket-title span {font: 15px Consolas, monospace; color: #b6d8f7; user-select: none; -webkit-user-select: none}
+.admission-copy {flex-wrap: wrap; gap: 4px 14px}
+.admission-copy button:first-child {flex: 1 0 auto}
+.portal .admission-copy .admission-secondary {
+  padding-inline: 12px;
+  border: 1px solid #a1caff75;
+  border-radius: 4px;
+}
+.portal .admission :is(.admission-ticket p:last-child,.admission-help p,.admission-fold p) {
+  font-size: 14px;
+  line-height: 1.65;
+  color: #b6cce5;
+}
+.admission-help, .admission-fold {border-top: 1px solid #a1caff40}
+.admission-help {padding-top: 10px}
+.admission-fold {margin-top: -6px}
+.admission-fold summary {cursor: pointer; padding-block: 11px; color: #c8d9ee; font-size: 14px}
+.admission-fold summary:hover {color: var(--gold)}
+.admission-fold .admission-secret {display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px}
 .admission-secret code {
   color: #fff1cf;
   font-family: Consolas, monospace;
@@ -133,12 +158,10 @@ body:has(.admission[open]) {overflow: hidden}
   white-space: pre-wrap;
 }
 .admission code {user-select: all; -webkit-user-select: all}
-.admission-secret + p {margin-top: -8px}
-.admission-secret .admission-primary {margin-bottom: 10px; padding-inline: 18px}
-.admission-verify {border-top: 1px solid #a1caff40; padding-top: 10px; color: #b6e4fe; font-size: 15px}
-.admission-verify > div {flex-wrap: wrap; gap: 0 6px}
-.admission-verify code {margin-left: .4em; font: 600 18px Consolas, monospace; letter-spacing: .07em}
-.portal .admission-verify p {margin-top: 3px; font-size: 14px}
+.admission-fold .admission-secret code {order: -1; width: auto; padding-block: 7px; letter-spacing: .05em}
+.portal .admission .admission-steps {padding-left: 1.5em}
+.admission-steps li + li {margin-top: 6px}
+.admission-steps li::marker {color: var(--gold)}
 .admission-saved {display: grid; gap: 10px}
 .admission-saved[data-confirm=true] {
   grid-template-columns: 1fr 1.2fr;
@@ -151,11 +174,10 @@ body:has(.admission[open]) {overflow: hidden}
 @media (max-width: 480px), (max-height: 650px) {
   .admission-body, .admission form {gap: 13px}
   .admission-heading {padding-bottom: 12px}
-  .portal .admission p {font-size: 14px}
+  .portal .admission :is(p,.admission-steps) {font-size: 14px}
   .admission-secret code {font-size: 15px}
 }
 @media (max-width: 360px) {
-  .admission-secret button, .admission-tools button, .admission-verify button, .admission-saved {font-size: 14px}
-  .admission-verify code {font-size: 16px; letter-spacing: .04em}
-  .admission-secret > div {flex-wrap: wrap; gap: 0 5px}
+  .portal .admission :is(.admission-secret button,.admission-tools button,.admission-saved) {font-size: 14px}
+  .admission-copy {column-gap: 10px}
 }

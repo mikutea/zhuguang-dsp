@@ -76,6 +76,8 @@ internal static class EntryChecks
 
             await coordinator.Handle(new("ready"));
             await coordinator.Handle(new("setup",input,true,false));
+            if (coordinator.State.Phase != "nickname" || game.Launched != 0) throw new InvalidDataException("missing nickname guard");
+            await coordinator.Handle(new("saveNickname", Nickname: "星河"));
             var packets = coordinator.State.Mods.Length + 2; // Direct and Entry are separate.
             if (coordinator.State.Phase != "running" || !coordinator.State.DeviceBound ||
                 coordinator.State.Mods.Length < 3 || game.Launched != 1 || handler.Packages != packets)

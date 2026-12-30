@@ -13,6 +13,6 @@
     <AssemblyMetadata Include="UpdateKeySHA256" Value="$(UpdateKeySHA256)" />
     <ProjectReference Include="../core/Core.csproj" />
     <Compile Include="../host/AppUpdates.cs;../host/Coordinator.cs;../host/JoinDefaults.cs;../host/Network.cs;../host/Preflight.cs;../host/SteamGame.cs;../host/ModSetup.cs;../host/SiteBinding.cs" />
-    <Compile Include="../checks/JoinDefaultsChecks.cs" />
+    <Compile Include="../checks/JoinDefaultsChecks.cs;../host/PlayerNickname.cs;../checks/PlayerNicknameChecks.cs" />
   </ItemGroup>
 </Project>

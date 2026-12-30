@@ -6,6 +6,7 @@ export type Phase =
   | 'checking'
   | 'syncing'
   | 'consent'
+  | 'nickname'
   | 'ready'
   | 'countdown'
   | 'launching'
@@ -30,6 +31,9 @@ export type LauncherState = {
   bound: boolean
   installation?: { kind: 'ready' | 'missing' | 'busy' | 'conflict' | 'unavailable'; summary: string; managed: boolean }
   profile: string
+  nickname?: string
+  launchAfterNickname?: boolean
+  nicknameError?: string
   autoLaunch: boolean
   autoUpdate: boolean
   hasProfile: boolean
@@ -45,6 +49,8 @@ export type LauncherState = {
 }
 
 export type Command =
+  | { action: 'editNickname' }
+  | { action: 'saveNickname'; nickname: string }
   | { action: 'preflight' | 'closePreflight' }
   | { action: 'ready' | 'rescan' | 'browse' | 'sync' | 'launch' | 'installLaunch' | 'cancel' | 'removeBootstrap' | 'rollback' | 'openFolder' | 'checkUpdate' | 'forget' | 'pause' | 'resume' }
   | { action: 'setup'; invite: string; autoLaunch: boolean; importProfile: boolean }
@@ -71,7 +77,7 @@ export function useLauncher() {
     try {
       const host = webview()
       if (!host) throw new Error()
-      const exclusive = ['setup', 'sync', 'launch', 'installLaunch', 'removeBootstrap', 'rollback', 'forget', 'cancel', 'checkUpdate', 'preflight', 'closePreflight'].includes(message.action)
+      const exclusive = ['setup', 'sync', 'launch', 'installLaunch', 'editNickname', 'saveNickname', 'removeBootstrap', 'rollback', 'forget', 'cancel', 'checkUpdate', 'preflight', 'closePreflight'].includes(message.action)
       if (exclusive && pending.current) return false
       if (exclusive) pending.current = true
       host.postMessage(message)

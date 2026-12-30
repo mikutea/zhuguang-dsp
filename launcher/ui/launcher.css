@@ -133,6 +133,7 @@ button:focus-visible,input:focus-visible {outline:2px solid var(--gold);outline-
 .versions .rebind-link {color:var(--gold);display:inline-flex;align-items:center;gap:.12em;font-weight:600;line-height:inherit}
 .versions .rebind-link:hover {text-decoration:underline;text-underline-offset:.2em}
 .versions .rebind-link svg {width:1.2em;height:1.2em}
+.versions .name-link bdi {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:9em;margin-left:.25em}
 .versions>span+span::before {content:'';position:absolute;left:-1.1em;top:.46em;width:1px;height:.88em;background:#e3ecff5c}
 progress {display:block;width:min(96%,32em);height:6px;margin-top:.82em;border:0;border-radius:10px;overflow:hidden; accent-color:#ffd579}
 progress::-webkit-progress-bar {background:#deebff35}
@@ -189,6 +190,18 @@ progress::-webkit-progress-value {background:linear-gradient(90deg,#ffc258,#fff2
 .settings-row {margin-top:1em;padding-top:1em;border-top:1px solid #c5ba9e75}
 .sheet-body:has(.bootstrap-settings) .settings-row {margin-top:.72em;padding-top:.72em}
 .settings-row p {font-size:.91em;margin-top:.2em;color:#5c6879}
+.sheet .name-settings {border:0;padding-top:0;margin:0 0 1em}
+.name-settings>div {min-width:0}
+.sheet.nickname {width:min(29em,94vw)}
+.nickname .sheet-body {line-height:1.65}
+.nickname label {display:block;margin:1em 0 .35em;font-weight:600}
+.name-field {display:flex;align-items:center;gap:.65em;padding:0 .85em;border:1px solid #998e79;border-radius:.45em;background:#fffdf6;color:#253854}
+.name-field:focus-within {outline:2px solid #3b6395;outline-offset:2px}
+.name-field input {flex:1;min-width:0;padding:.7em 0;background:none;color:inherit;font:inherit;border:0;outline:none;user-select:text}
+.name-field span,#nickname-note {color:#59677c;font-size:.88em}
+#nickname-note {margin-top:.65em}
+#nickname-note[data-invalid="true"] {color:#963e2c}
+.name-field[data-invalid="true"] {border-color:#963e2c}
 .notice {font-size:.9em;margin-right:auto;color:#80520d}
 p.notice {margin-top:1em}
 .changes-head {flex-wrap:wrap}

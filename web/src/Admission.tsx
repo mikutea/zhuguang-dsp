@@ -8,16 +8,25 @@ import './admission.css'
 
 const storageKey = 'dyson.admission.ticket'
 const validTicket = /^ZGA1\.[A-Za-z0-9_-]{43}$/
-const unavailable = '查询码无效或已过期，请核对完整查询码。'
+const unavailable = '查询码无效或已过期。请核对完整的 ZGA1. 查询码，仍查不到请联系房主。'
+const lostActivation = '如果已在逐光绑定，直接打开启动器即可。未绑定又丢了激活码，请联系房主换发，无需重复申请。'
 const invalidText = /[\p{C}\p{Zl}\p{Zp}]/u
 const titles = {
   pending: '等待房主审核',
   approved: '审核通过',
   rejected: '申请未通过',
   cancelled: '房主已撤回批准',
-  claimed: '已领取'
+  claimed: '激活码已领取'
 }
 type Action = 'apply' | 'status' | 'claim' | 'forget-contact'
+
+function misplacedCode(code: string) {
+  if (/^[a-z0-9]{8}$/i.test(code))
+    return '这是 8 位核对号，只供房主核实，不能查进度。请回到原申请页面点「复制查询码」，找不到时联系房主。'
+  if (/^ZG1\./i.test(code))
+    return '这是启动器激活码。请把完整激活码粘贴到逐光的「激活码（个人邀请）」中，无需再申请。'
+  return ''
+}
 
 // Expire the tab's copy even after the dialog closes. Only the ticket goes into storage.
 let expiry: number | undefined
@@ -61,45 +70,55 @@ async function post<T>(action: Action, body: object, signal: AbortSignal): Promi
   return data
 }
 
-function CopyField({ label, value }: { label: '个人邀请' | '私密查询码' | '核对号'; value: string }) {
-  const [message, setMessage] = useState('')
+function CopyField({ label, value, primary }: {
+  label: '激活码' | '查询码' | '核对号'
+  value: string
+  primary?: boolean
+}) {
+  const [copied, setCopied] = useState<boolean>()
+  const [revealed, setRevealed] = useState(false)
   const field = useRef<HTMLElement>(null)
-  const verification = label === '核对号'
-  const action = label === '私密查询码' ? '复制查询码' : '复制' + label
+  const ticket = label === '查询码'
+  const visible = !ticket || revealed
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(value)
-      setMessage('已复制')
+      setCopied(true)
     } catch {
+      setCopied(false)
       if (field.current) window.getSelection()?.selectAllChildren(field.current)
-      setMessage('请手动复制')
     }
   }
-  const code = <code ref={field} aria-label={label} dir="ltr" translate="no">{value}</code>
+
   return (
-    <div className={verification ? 'admission-verify' : 'admission-secret'}>
-      <div>
-        <strong>{label}{verification && code}</strong>
-        <button className={label === '个人邀请' ? 'admission-primary' : undefined}
-          type="button" aria-label={action} onClick={copy}>
-          {message === '已复制' ? <Check /> : <Copy />}
-          <span aria-live="polite">{message || action}</span>
+    <div className="admission-secret">
+      <div className="admission-copy">
+        <button className={primary ? 'admission-primary' : 'admission-secondary'}
+          type="button" aria-label={'复制' + label} onClick={copy}>
+          {copied ? <Check /> : <Copy />}
+          <span aria-live="polite">{copied ? '已复制' : '复制'}{label}</span>
         </button>
+        {ticket && <button type="button" aria-expanded={revealed} onClick={() => setRevealed(!revealed)}>
+          {revealed ? '隐藏查询码' : '查看查询码'}
+        </button>}
       </div>
-      {verification ? <p>房主核实时，只发这 8 位核对号。请勿转发私密查询码。</p> : code}
+      {copied === false && <p role="status" className="admission-warning">
+        {visible ? '请长按或选中完整' + label + '，手动复制。' : '浏览器未能复制。请点「查看查询码」后长按复制。'}
+      </p>}
+      {visible && <code ref={field} aria-label={label} dir="ltr" translate="no">{value}</code>}
     </div>
   )
 }
 
-function TicketBackup({ ticket, busy, clear }: { ticket: string; busy: boolean; clear: () => void }) {
+function Verification({ value }: { value: string }) {
   const [expanded, setExpanded] = useState(false)
   return (
-    <details className="admission-backup" onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>离开前保存查询码 · 换设备查询</summary>
+    <details className="admission-fold" onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>房主要求核实时，查看 8 位核对号</summary>
       {expanded && <>
-        <CopyField label="私密查询码" value={ticket} />
-        <p>换设备时在首页点「查进度」并粘贴查询码。持码人可领取个人邀请，请勿转发。</p>
-        <button className="admission-clear" disabled={busy} onClick={clear}>清除查询码</button>
+        <p>只把这 8 位发给房主。核对号不能查进度或领取激活码。</p>
+        <CopyField label="核对号" value={value} />
       </>}
     </details>
   )
@@ -125,7 +144,7 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
   const verification = state === 'pending' && status?.verification
   const approved = state === 'approved'
   const applying = mode === 'apply'
-  const title = claim ? '领取成功' : state ? titles[state] : ticket ? '申请进度' : applying ? '申请入服' : '查进度'
+  const title = claim ? '领取成功' : state ? titles[state] : ticket ? '申请进度' : applying ? '申请入服' : '查进度 · 领激活码'
   const sending = busy === 'apply' || busy === 'claim' || busy === 'forget-contact'
   const protecting = busy === 'claim' || !!claim
 
@@ -165,7 +184,7 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
       const issue = contact && contactIssue(contact, name, why)
       if (issue) return setError(issue)
     } else if (!validTicket.test(code)) {
-      return setError(unavailable)
+      return setError(misplacedCode(code) || '请粘贴以 ZGA1. 开头的完整私密查询码，注意区分大小写。')
     }
     const controller = new AbortController()
     const { signal } = controller
@@ -219,7 +238,7 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
       } else if (action === 'claim') {
         // A response can be lost after consumption. Never retry a claim automatically.
         setStatus(undefined)
-        setError('未能确认领取结果。请刷新进度，若已领取但没看到邀请，请联系房主。')
+        setError('未能确认领取结果。请刷新进度。若已领取但没看到激活码，请联系房主换发，无需重复申请。')
       } else if (action === 'apply') {
         setError(e === 400 ? '请检查昵称、申请理由和选填信息。' : '未收到查询码，请稍后再试或联系房主核对申请。')
       } else {
@@ -267,11 +286,11 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
     }
   }, [ticket, status])
   useEffect(() => {
-    if (modal.current) modal.current.scrollTop = 0
-  }, [title])
+    if (modal.current && !confirmClose) modal.current.scrollTop = 0
+  }, [title, confirmClose])
   useEffect(() => {
-    if (error) modal.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' })
-  }, [error])
+    if (error || confirmClose) modal.current?.querySelector('[role="alert"]')?.scrollIntoView({ block: 'nearest' })
+  }, [error, confirmClose])
 
   return (
     <dialog className="admission" aria-labelledby="admission-title" ref={modal}
@@ -288,13 +307,16 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
         </div>
         {claim ? (
           <>
-            <p className="admission-warning">个人邀请只显示这一次。请先保存，切勿转发。也可长按或选中文字手动复制。</p>
-            <CopyField label="个人邀请" value={claim} />
-            <p>粘贴到逐光启动器的「专属邀请」，点「仅同步模组」，准备好后点「开始游戏」。</p>
-            <p>请在游戏电脑上打开逐光 1.5.0 或新版。首次同步会绑定这台设备，加入时密码留空。</p>
+            <p className="admission-warning">激活码（个人邀请）只显示这一次。请立即复制并妥善保存，切勿转发。也可长按或选中整段手动复制。</p>
+            <CopyField label="激活码" value={claim} primary />
+            <ol className="admission-steps">
+              <li>在游戏电脑上打开逐光，把完整激活码粘贴到「激活码（个人邀请）」。旧版叫「专属邀请」。</li>
+              <li>点「仅同步模组」，首次同步会绑定本机。准备好后点「开始游戏」，加入时密码留空。</li>
+              <li>新版逐光的「玩家 ID」是你自己取的联机昵称，已有昵称会保留。</li>
+            </ol>
             <div className="admission-saved" data-confirm={confirmClose}>
               {confirmClose && <>
-                <p role="alert">关闭后无法再次查看。已保存个人邀请吗？</p>
+                <p role="alert">关闭后无法再次查看。已保存激活码吗？</p>
                 <button autoFocus className="admission-primary" onClick={() => setConfirmClose(false)}>返回查看</button>
               </>}
               <button className="admission-finish" onClick={close}><Check />已保存，关闭</button>
@@ -304,21 +326,28 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
           <>
             {status && (
               <p>
-                {approved ? '只能领取一次，建议在游戏电脑上操作。请在 ' : '申请已提交，本页会自动更新。申请有效至 '}
+                {approved ? '请在 ' : '本页会自动更新。审核通过后，在这里领取启动器激活码。申请有效至 '}
                 <time dateTime={status.expiresAt}>{new Date(status.expiresAt).toLocaleString('zh-CN', {
                   month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false
                 })}</time>
-                {approved ? ' 前领取。' : '。'}
+                {approved ? ' 前领取，建议在游戏电脑上操作。' : '。'}
               </p>
             )}
-            {verification && /^[A-Z0-9]{8}$/.test(verification) && (
-              <CopyField label="核对号" value={verification} />
-            )}
-            {approved && (
+            {approved && <>
+              <p className="admission-warning">点下方按钮才会领取。激活码只显示一次，请准备好保存。</p>
               <button className="admission-primary" disabled={!!busy} onClick={() => void send('claim')}>
-                <KeyRound />{busy === 'claim' ? '正在领取…' : '领取个人邀请'}
+                <KeyRound />{busy === 'claim' ? '正在领取…' : '领取激活码'}
               </button>
-            )}
+            </>}
+            {error && <p role="alert">{error}</p>}
+            <section className="admission-ticket" aria-label="私密查询码">
+              <div className="admission-ticket-title">
+                <strong>私密查询码</strong><span dir="ltr" translate="no">ZGA1.••••••</span>
+              </div>
+              <p>离开本页或换设备前，先复制并私下保存。换到游戏电脑后，点官网「查进度」粘贴完整查询码。</p>
+              <CopyField label="查询码" value={ticket} primary={!approved} />
+              <p>持码人可以领取激活码，请勿发给任何人。</p>
+            </section>
             <div className="admission-tools">
               <button disabled={!!busy} onClick={() => void send('status')}>
                 <RefreshCw />{busy === 'status' ? '正在查询…' : '刷新进度'}
@@ -328,7 +357,7 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
               )}
             </div>
             {forget === 'confirm' && <>
-              <p>如曾留下联系方式，删除后无法恢复。申请进度和邀请领取不受影响。</p>
+              <p>如曾留下联系方式，删除后无法恢复。申请进度和激活码领取不受影响。</p>
               <div className="admission-tools">
                 <button disabled={!!busy} onClick={() => setForget(undefined)}>取消</button>
                 <button disabled={!!busy} onClick={() => void send('forget-contact')}>
@@ -337,13 +366,19 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
               </div>
             </>}
             {forget === 'done' && <p role="status">这份申请已不再保留联系方式。</p>}
-            <TicketBackup ticket={ticket} busy={!!busy} clear={() => change('lookup')} />
+            {verification && /^[A-Z0-9]{8}$/.test(verification) && <Verification value={verification} />}
+            <details className="admission-fold">
+              <summary>清除本页查询码</summary>
+              <p>请先保存查询码。清除后本页无法自动恢复进度，已提交的申请不受影响。</p>
+              <button disabled={!!busy} onClick={() => change('lookup')}>确认清除查询码</button>
+            </details>
           </>
         ) : state ? (
           <>
-            <p>{state === 'claimed'
-              ? '这份邀请已经领取，无法再次显示。如果没有保存，请联系房主。'
-              : '这份申请已结束，无法领取邀请。如有疑问，请联系房主核实。'}</p>
+            {state === 'claimed' ? <>
+              <p>激活码只显示一次。已保存的激活码可直接粘贴到逐光启动器。</p>
+              <p>{lostActivation}</p>
+            </> : <p>这份申请已结束，无法领取激活码。如有疑问，请联系房主核实。</p>}
             <button className="admission-primary" onClick={() => change('lookup')}>查询其他申请</button>
           </>
         ) : (
@@ -353,7 +388,10 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
           }}>
             {applying ? (
               <>
-                <p>审核通过后领取个人邀请，在游戏电脑上粘贴到逐光。首次同步会绑定本机，请勿转发。</p>
+                <p>提交后请先保存私密查询码。审核通过后，点「查进度」领取启动器激活码（个人邀请）。</p>
+                <button type="button" className="admission-link" disabled={!!busy} onClick={() => change('lookup')}>
+                  已申请，查进度或领激活码
+                </button>
                 <label>游戏昵称
                   <input required value={nickname} maxLength={24} disabled={!!busy} placeholder="房主熟悉的称呼"
                     onChange={event => setNickname(event.target.value)} />
@@ -401,25 +439,33 @@ export function Admission({ start, close }: { start: 'apply' | 'lookup'; close: 
               </>
             ) : (
               <>
-                <p>粘贴申请时保存的查询码。查看进度不会领取邀请。</p>
+                <p>粘贴申请时保存的完整查询码，8 位核对号无法查询。查进度不会自动领取激活码。</p>
                 <label>私密查询码
-                  <input required spellCheck={false} autoCapitalize="off" autoCorrect="off" dir="ltr"
-                    placeholder="粘贴 ZGA1. 开头的完整查询码" value={input} maxLength={128} disabled={!!busy}
-                    onChange={event => setInput(event.target.value)} />
+                  <input type="password" autoComplete="off" required spellCheck={false} autoCapitalize="off" autoCorrect="off" dir="ltr"
+                    placeholder="粘贴 ZGA1. 开头的查询码" value={input} maxLength={128} disabled={!!busy}
+                    onChange={event => {
+                      setInput(event.target.value)
+                      setError(misplacedCode(event.target.value.trim()))
+                    }} />
                 </label>
               </>
             )}
+            {error && <p role="alert">{error}</p>}
             <button type="submit" className="admission-primary" disabled={!!busy}>
               {applying ? <><KeyRound />{busy ? '正在提交…' : '提交申请'}</> :
                 <><Search />{busy ? '正在查询…' : '查询进度'}</>}
             </button>
-            <button type="button" className="admission-link" disabled={!!busy}
-              onClick={() => change(applying ? 'lookup' : 'apply')}>
-              {applying ? '已有查询码，查进度' : '还没有查询码，申请入服'}
-            </button>
+            {!applying && <>
+              <div className="admission-help">
+                <p>找不到查询码？回到提交申请的原标签页，点「查进度」尝试恢复。仍查不到请联系房主。</p>
+                <p>{lostActivation}</p>
+              </div>
+              <button type="button" className="admission-link" disabled={!!busy} onClick={() => change('apply')}>
+                首次申请入服
+              </button>
+            </>}
           </form>
         )}
-        {error && <p role="alert">{error}</p>}
       </div>
     </dialog>
   )
