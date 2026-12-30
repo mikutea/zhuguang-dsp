@@ -1,4 +1,4 @@
-import {randomUUID,randomBytes,generateKeyPairSync} from 'node:crypto'
+import {randomUUID,randomBytes,generateKeyPairSync,sign} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {join,resolve} from 'node:path'
 import {once} from 'node:events'
@@ -37,7 +37,18 @@ const cat=await readFile(join(dir,'catalog.json'))
 const inert=randomBytes(128)
 const {version}=JSON.parse(await readFile(new URL('../../package.json', import.meta.url),'utf8'))
 await writeFile(join(dir,'launcher.zip'),inert)
-await writeFile(join(dir,'release.json'),JSON.stringify({version,size:inert.length,sha256:sha(inert),catalog:sha(cat)}))
+const preview=version.includes('-beta.')
+await writeFile(join(dir,'release.json'),JSON.stringify({version:preview?'1.6.3':version,size:inert.length,sha256:sha(inert),catalog:sha(cat)}))
+if(preview){
+  const file=randomBytes(128)
+  await writeFile(join(dir,'program-'+sha(file)+'.zip'),file)
+  const payload=Buffer.from(JSON.stringify({kind:'zhuguang-local-program-v1',version:'1.6.5',
+    displayVersion:version,origin,sha256:sha(file),size:file.length}))
+  await writeFile(join(dir,'beta-program.json'),JSON.stringify({payload:payload.toString('base64url'),
+    signature:sign('sha256',payload,{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64url')}))
+  await control.distribution.setDefaultChannel('beta','stable',()=>{})
+  assert.equal((await control.distribution.publicLauncher()).info.version,version)
+}
 const fixed='BepInEx/plugins/ZhuguangDirect/ZhuguangDirect.dll'
 const bytes=await zip({[fixed]:await readFile(join(source,'client-packages/Dyson-Zhuguang',fixed))})
 const selected=await catalog(join(source,'config/mod-lock.json'))

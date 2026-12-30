@@ -12,6 +12,18 @@ export const stableVersion = z
   .max(17)
   .regex(/^(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}$/)
   .refine(v => v.split('.').every(n => Number(n) <= 65534))
+// A local installation or site may run a beta. Signed update offers remain stable-only.
+export const displayVersion = z
+  .string()
+  .max(28)
+  .refine(value => {
+    const [base, beta, extra] = value.split('-beta.', 3)
+    return (
+      stableVersion.safeParse(base).success &&
+      extra === undefined &&
+      (beta === undefined || (/^[1-9]\d{0,4}$/.test(beta) && Number(beta) <= 65534))
+    )
+  })
 const asset = z.strictObject({
   name: z.string().max(96),
   size: z.number().int().positive().max(maxZip),
@@ -36,10 +48,15 @@ export function decode(field: string) {
   if (raw.toString('base64url') !== field) throw new Error('非规范清单编码。')
   return raw
 }
+function versionParts(value: string) {
+  const [base, beta] = displayVersion.parse(value).split('-beta.')
+  // A stable build follows every beta of the same major.minor.patch.
+  return [...base.split('.').map(Number), beta === undefined ? 65535 : Number(beta)]
+}
 export function compareVersions(a: string, b: string) {
-  const left = stableVersion.parse(a).split('.').map(Number)
-  const right = stableVersion.parse(b).split('.').map(Number)
-  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2]
+  const left = versionParts(a)
+  const right = versionParts(b)
+  return left[0] - right[0] || left[1] - right[1] || left[2] - right[2] || left[3] - right[3]
 }
 
 const labels = { host: 'Host', lan: 'LAN', site: 'Site' } as const

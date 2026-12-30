@@ -5,7 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Zhuguang</RootNamespace>
     <AssemblyName>Zhuguang</AssemblyName>
-    <Version>1.6.3</Version>
+    <Version>1.6.4-beta.1</Version>
     <Product>逐光启动器</Product>
     <Description>逐光联机模组同步与启动</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -18,7 +18,13 @@
     <LauncherDist Condition="'$(LauncherDist)' == ''">../../dist</LauncherDist>
     <WebView2UseWinRT>false</WebView2UseWinRT>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(ProtocolVersion)' != ''">
+    <AssemblyVersion>$(ProtocolVersion).0</AssemblyVersion>
+    <FileVersion>$(ProtocolVersion).0</FileVersion>
+    <InformationalVersion>$(ProtocolVersion)+$(Version)</InformationalVersion>
+  </PropertyGroup>
   <ItemGroup>
+    <AssemblyMetadata Include="DisplayVersion" Value="$(Version)" />
     <AssemblyMetadata Include="Origin" Value="$(TrustedOrigin)" Condition="'$(TrustedOrigin)' != ''" />
     <AssemblyMetadata Include="UpdateKeySHA256" Value="$(UpdateKeySHA256)" Condition="'$(UpdateKeySHA256)' != ''" />
     <ProjectReference Include="../core/Core.csproj"/>

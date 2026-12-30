@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { assetName, spki } from '../server/upgrades/stable.ts'
+import { assetName, displayVersion, spki } from '../server/upgrades/stable.ts'
 import { version } from '../shared/contracts.ts'
 import { hashPassword } from '../server/auth.ts'
 import { genericSiteArchive } from '../server/fixtures/siteArchive.ts'
@@ -64,8 +64,13 @@ const config = {
     startTaskName: 'Fixture-No-Task'
   }
 }
-const [major, minor, patch] = version.split('.').map(Number)
-const tag = offset => [major, minor, patch + offset].join('.')
+const [base, beta] = displayVersion.parse(version).split('-beta.')
+const [major, minor, patch] = base.split('.').map(Number)
+// Exercise the transition from a beta to the stable release of the same patch.
+const firstPatch = beta === undefined ? patch + 1 : patch
+// The test controller can be a preview. Its first-install site file is still a numeric legacy package.
+const previousSite = beta === undefined ? version : [major, minor, Math.max(0, patch - 1)].join('.')
+const tag = offset => [major, minor, firstPatch + offset - 1].join('.')
 const program = 'data/launcher-release/'
 const privateInput = {
   'private/config.json': json(config),
@@ -79,7 +84,7 @@ const privateInput = {
   [program + 'catalog.json']: json({ direct: sha('direct'), entries: [] })
 }
 privateInput[program + 'release.json'] = json({
-  version,
+  version: previousSite,
   size: 7,
   sha256: sha('initial'),
   catalog: sha(privateInput[program + 'catalog.json'])
@@ -334,7 +339,7 @@ try {
   await action('publish', tag(1))
   const late = await done()
   assert.match(late.message, /玩家在线/)
-  assert.equal(late.siteVersion, version)
+  assert.equal(late.siteVersion, previousSite)
   await roster(0)
   await api('/api/refresh', {})
   await action('publish', tag(1))

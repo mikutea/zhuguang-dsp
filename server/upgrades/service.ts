@@ -10,6 +10,7 @@ import type { Runtime } from './runtime.js'
 import { inspectSlot, pruneSlots, room, stageSlot, workingDir } from './slots.js'
 import {
   compareVersions,
+  displayVersion,
   maxZip,
   stableVersion,
   verifyAsset,
@@ -25,7 +26,9 @@ const policy = z.strictObject({
 export const actionSchema = z.union([
   z.strictObject({ action: z.literal('policy'), policy }),
   z.strictObject({ action: z.enum(['check', 'discard']) }),
-  z.strictObject({ action: z.enum(['install', 'publish', 'rollback']), version: stableVersion })
+  z.strictObject({ action: z.enum(['install', 'publish']), version: stableVersion }),
+  // The verified previous selection can be the original local installation.
+  z.strictObject({ action: z.literal('rollback'), version: displayVersion })
 ])
 type Kind = 'host' | 'site'
 type Offer = { proof: Buffer; release: StableRelease; offline: Kind | null; at: string }

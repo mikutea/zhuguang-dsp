@@ -90,7 +90,7 @@ internal static class Program
                 updates.Trial = fallback || (child && args[2] != "installed");
                 updates.SuppressStart = fallback || (child && args[2] == "manual");
                 updates.StartupNotice = fallback ? "新版未能正常打开，已返回可用版本。" :
-                    updates.Trial ? "启动器已更新至 " + AppUpdates.VersionText + "。" : "";
+                    updates.Trial ? "启动器已更新至 " + AppUpdates.DisplayVersion + "。" : "";
                 using (var form = new Window(root, null, http, game))
                 {
                     form.ConfigureUpdates(updates, ready);
@@ -157,7 +157,7 @@ internal sealed partial class Window : Form
             // a blank window selected instead of the last working release.
             if (acknowledged != null && activation.Elapsed > TimeSpan.FromSeconds(25)) { Close(); return; }
             if (quitting) { if (!controller.Busy) Close(); return; }
-            if (WindowState != FormWindowState.Minimized) await controller.Tick();
+            if (WindowState != FormWindowState.Minimized || controller.State.Phase == "running") await controller.Tick();
         };
         Resize += (_, _) => UpdateFrame();
         FormClosing += (_, e) =>

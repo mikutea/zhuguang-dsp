@@ -66,6 +66,13 @@ internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
     internal int Version = 1, Downloads, Manifests, Unexpected;
     internal bool Offline, Rejected, BadSignature, RejectDownload, Busy;
     internal TaskCompletionSource? WaitForCancel;
+    internal enum OfferFault { None, Offline, Expired, BadReleaseSignature, BadChannelSignature }
+    internal sealed record Offer(string Version, string? DisplayVersion = null, string DefaultChannel = "stable",
+        string? Echo = null, bool Legacy = false, OfferFault Fault = OfferFault.None);
+    internal Offer Launcher = new(AppUpdates.VersionText);
+    internal readonly List<string> LauncherChecks = [], LauncherDownloads = [];
+    internal TaskCompletionSource? HoldLauncher;
+    private static readonly byte[] InvalidArchive = "offline fixture, never executable"u8.ToArray();
     private readonly Dictionary<string, byte[]> packets = new();
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
     private static string Encode(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -92,10 +99,44 @@ internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
              Package("nebula-NebulaMultiplayerModApi", "BepInEx/plugins/Demo/api.dll"),
              Package("Zhuguang-Direct", "BepInEx/plugins/Demo/direct.dll"),
              Package("Zhuguang-Entry", "BepInEx/plugins/Demo/entry.dll")]);
-        var data = JsonSerializer.SerializeToUtf8Bytes(manifest, JsonSerializerOptions.Web);
+        return JsonSerializer.SerializeToUtf8Bytes(Sign(manifest, BadSignature), JsonSerializerOptions.Web);
+    }
+
+    private Envelope Sign<T>(T value, bool corrupt)
+    {
+        var data = JsonSerializer.SerializeToUtf8Bytes(value, JsonSerializerOptions.Web);
         var sig = signer.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
-        if (BadSignature) sig[0] ^= 1;
-        return JsonSerializer.SerializeToUtf8Bytes(new Envelope(Encode(data), Encode(sig)), JsonSerializerOptions.Web);
+        if (corrupt) sig[0] ^= 1;
+        return new(Encode(data), Encode(sig));
+    }
+
+    private static LauncherRelease Release(Offer source)
+    {
+        var issued = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - (source.Fault == OfferFault.Expired ? 300 : 0);
+        return new(1, "zhuguang-launcher-win-x64", Invite.TrustedOrigin, source.Version,
+            Hash(InvalidArchive), InvalidArchive.Length, issued, issued + 240);
+    }
+
+    // Simulate the signed selection left by a newer build. No executable is created or run.
+    internal void SeedSelection(string root, AppUpdates updates, Offer source)
+    {
+        var package = new AppUpdates.Package(Guid.NewGuid(), Release(source));
+        var proof = new ReleaseProof(Convert.ToBase64String(signer.ExportSubjectPublicKeyInfo()), Sign(package.Release, false));
+        var dir = Directory.CreateDirectory(Path.Join(root, "updates", "build-" + package.Id.ToString("N")));
+        File.WriteAllText(Path.Join(dir.FullName, "release.json"), JsonSerializer.Serialize(proof));
+        updates.Approve(package);
+    }
+
+    private byte[] SignedLauncher(string channel)
+    {
+        if (Launcher.Fault == OfferFault.Offline) throw new HttpRequestException("private-error");
+        var offer = Sign(Release(Launcher), Launcher.Fault == OfferFault.BadReleaseSignature);
+        var signed = Launcher.Legacy ? offer : Sign(new
+        {
+            schema = 1, kind = "zhuguang-channel-v1", channel = Launcher.Echo ?? channel,
+            defaultChannel = Launcher.DefaultChannel, displayVersion = Launcher.DisplayVersion ?? Launcher.Version, offer
+        }, Launcher.Fault == OfferFault.BadChannelSignature);
+        return JsonSerializer.SerializeToUtf8Bytes(signed, JsonSerializerOptions.Web);
     }
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
@@ -105,6 +146,9 @@ internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
             throw UnexpectedCall();
         byte[] bytes;
         var path = request.RequestUri.PathAndQuery;
+        var channel = request.Headers.TryGetValues("X-Zhuguang-Channel", out var values) ? values.Single() : null;
+        if (path.StartsWith("/api/player/launcher", StringComparison.Ordinal)
+            ? channel is not ("follow" or "stable" or "beta") : channel != null) throw UnexpectedCall();
         if (path == "/api/player/manifest")
         {
             Manifests++;
@@ -118,7 +162,18 @@ internal sealed class FixtureServer(ECDsa signer) : HttpMessageHandler
             if (Rejected) return new(HttpStatusCode.Unauthorized);
             bytes = SignedManifest();
         }
-        else if (path == "/api/player/launcher" && Rejected) return new(HttpStatusCode.Unauthorized);
+        else if (path == "/api/player/launcher")
+        {
+            LauncherChecks.Add(channel!);
+            if (Rejected) return new(HttpStatusCode.Unauthorized);
+            bytes = SignedLauncher(channel!);
+            if (HoldLauncher != null) await HoldLauncher.Task.WaitAsync(stop);
+        }
+        else if (path == "/api/player/launcher/" + Hash(InvalidArchive))
+        {
+            LauncherDownloads.Add(channel!);
+            bytes = InvalidArchive;
+        }
         else if (path.StartsWith("/api/player/packages/", StringComparison.Ordinal))
         {
             Downloads++;

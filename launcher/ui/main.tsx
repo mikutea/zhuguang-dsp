@@ -4,7 +4,7 @@ import { CircleAlert, CircleHelp, ChevronRight, FolderOpen, Gamepad2, KeyRound, 
 import { useLauncher, type LauncherState, type Send } from './bridge.js'
 import { Dashboard, LaunchButton } from './Dashboard.js'
 import { Header, Sky, useMotion } from './Scene.js'
-import { BootstrapConsent, EntryCheck, NicknameDialog, Panel, type Page } from './Panel.js'
+import { BootstrapConsent, EntryCheck, NicknameDialog, Panel, UpdateChoice, type Page } from './Panel.js'
 import '../../web/src/login.css'
 import './launcher.css'
 
@@ -139,9 +139,10 @@ function App() {
   const setup = state && (state.phase === 'setup' || (state.phase === 'error' && !state.bound))
   const consent = state?.bound && state.phase === 'consent' && !disconnected
   const naming = state?.bound && state.phase === 'nickname' && !disconnected
+  const choosing = state?.bound && state.phase === 'updateChoice' && !disconnected
   const inspecting = !disconnected && Boolean(state?.inspecting || state?.preflight)
   const canInspect = state && !disconnected && ['setup', 'error', 'countdown', 'ready', 'running', 'rolledBack'].includes(state.phase)
-  const canConfigure = state?.bound && state.phase !== 'updating' && !setup && !consent && !naming && !disconnected
+  const canConfigure = state?.bound && state.phase !== 'updating' && !setup && !consent && !naming && !choosing && !disconnected
   const showPanel = !inspecting && (canConfigure || (setup && (page === 'help' || page === 'removeBootstrap') && !disconnected)) && page
 
   // A failed or cancelled first sync must keep the player's opt-outs, never the invitation.
@@ -169,7 +170,7 @@ function App() {
     if (send({ action: 'preflight' })) close(false)
   }
 
-  const animateScene = motion.animated && !showPanel && !consent && !naming && !inspecting && state?.phase !== 'running'
+  const animateScene = motion.animated && !showPanel && !consent && !naming && !choosing && !inspecting && state?.phase !== 'running'
   return (
     <div className="theatre launcher" data-motion={motion.animated ? 'on' : 'off'}>
       <Sky animated={animateScene} classic={classic} />
@@ -198,6 +199,7 @@ function App() {
       {inspecting && state && <EntryCheck state={state} send={send} />}
       {consent && <BootstrapConsent send={send} />}
       {naming && <NicknameDialog state={state} send={send} />}
+      {choosing && <UpdateChoice state={state} send={send} />}
     </div>
   )
 }

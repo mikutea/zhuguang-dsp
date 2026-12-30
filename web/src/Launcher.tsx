@@ -1,12 +1,25 @@
 import { useEffect, useState } from 'react'
-import { ArrowDownToLine, Clipboard, KeyRound, RefreshCw, Rocket, UserRoundX, UsersRound, MonitorCheck, Replace } from 'lucide-react'
-import type { CreatedInvite, Invite, LauncherState } from '../../shared/launcher.js'
+import {
+  ArrowDownToLine,
+  ArrowLeftRight,
+  Clipboard,
+  KeyRound,
+  RefreshCw,
+  Rocket,
+  UserRoundX,
+  UsersRound,
+  MonitorCheck,
+  Replace
+} from 'lucide-react'
+import type { CreatedInvite, Invite, LauncherChannel, LauncherState } from '../../shared/launcher.js'
 import { issue, request, type useData } from './data.js'
 import { bytes, copy, download, stamp } from './format.js'
 import { Banner, Button, Copy, Fault, Pager, Sheet, type PageProps } from './ui.js'
 import './launcher.css'
 
+const channelName = { stable: '正式版', beta: 'Beta' }
 type Dialog =
+  | { kind: 'channel'; expected: LauncherChannel; channel: LauncherChannel; version: string }
   | { kind: 'create' }
   | { kind: 'issued'; result: CreatedInvite }
   | { kind: 'list' }
@@ -28,6 +41,12 @@ export function Launcher({
   const [copied, setCopied] = useState('')
   const [page, setPage] = useState(0)
   const release = status.data?.release
+  const channels = status.data?.channels
+  const nextChannel = channels?.defaultChannel === 'beta' ? 'stable' : 'beta'
+  const nextVersion = channels?.[nextChannel]
+  const staleChannel =
+    dialog?.kind === 'channel' &&
+    (channels?.defaultChannel !== dialog.expected || channels[dialog.channel] !== dialog.version)
   const invites = status.data?.invites ?? []
   const active = invites.filter(i => !i.revokedAt).length
   const bound = invites.filter(i => !i.revokedAt && i.device).length
@@ -50,12 +69,21 @@ export function Launcher({
     if (!busy) change()
   }
   async function submit() {
-    if (busy || (dialog?.kind !== 'create' && dialog?.kind !== 'revoke' && dialog?.kind !== 'replace')) return
+    if (busy || !dialog || dialog.kind === 'list' || dialog.kind === 'issued' || staleChannel) return
     setBusy(true)
     setError('')
     const options = { headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45_000) }
     try {
-      if (dialog.kind === 'create') {
+      if (dialog.kind === 'channel') {
+        const { channel, expected } = dialog
+        await request('launcher/channel', {
+          ...options,
+          method: 'POST',
+          body: JSON.stringify({ channel, expected, confirmed: true })
+        })
+        change()
+        notify('本站默认更新通道已切换到 ' + channelName[channel])
+      } else if (dialog.kind === 'create') {
         const result = await request<CreatedInvite>('launcher/invites', {
           ...options,
           method: 'POST',
@@ -79,7 +107,7 @@ export function Launcher({
     } catch (e) {
       setError(issue(e))
     } finally {
-      // A lost response might still have created or revoked the invitation.
+      // A lost response may still have committed the change.
       status.refetch()
       setBusy(false)
     }
@@ -129,6 +157,39 @@ export function Launcher({
         <Fault error={status.error} retry={status.refetch} />
       ) : release ? (
         <>
+          {channels ? (
+            <div className="row small">
+              <span>本站默认更新通道 <strong>{channelName[channels.defaultChannel]}</strong></span>
+              {channels.defaultChannel === 'beta' && !channels.beta && (
+                <span className="secondary">暂无更新的 Beta，当前提供正式版</span>
+              )}
+              {nextVersion ? (
+                <Button
+                  icon={ArrowLeftRight}
+                  tone="plain"
+                  disabled={busy || status.loading}
+                  onClick={() => {
+                    change({
+                      kind: 'channel',
+                      expected: channels.defaultChannel,
+                      channel: nextChannel,
+                      version: nextVersion
+                    })
+                    status.refetch()
+                  }}
+                >
+                  切换到 {channelName[nextChannel]} {nextVersion}
+                </Button>
+              ) : <span className="secondary">暂无可用的 Beta 版本</span>}
+            </div>
+          ) : status.data?.issue && (
+            <div className="row small secondary">
+              {status.data.issue}
+              <Button tone="plain" icon={RefreshCw} disabled={status.loading} onClick={status.refetch}>
+                重新检查
+              </Button>
+            </div>
+          )}
           <div className="row small secondary">
             <span>
               版本 {release.version} · ZIP {bytes(release.size)} · {release.count} 个模组
@@ -161,6 +222,38 @@ export function Launcher({
             </Button>
           )}
         </div>
+      )}
+      {dialog?.kind === 'channel' && (
+        <Sheet
+          key="channel"
+          title="切换本站默认更新通道"
+          close={close}
+          footer={
+            <>
+              <Button disabled={busy} onClick={close}>取消</Button>
+              <Button tone="accent" disabled={busy || status.loading || staleChannel} onClick={submit}>
+                {busy ? '正在切换…' : '确认切换到 ' + channelName[dialog.channel]}
+              </Button>
+            </>
+          }
+        >
+          <p>
+            从 <strong>{channelName[dialog.expected]}</strong> 切换到{' '}
+            <strong>{channelName[dialog.channel]} {dialog.version}</strong> 后，
+            本站新下载的启动器和选择「跟随服主」的玩家将使用该通道。
+          </p>
+          <p>玩家自行选择的通道保持不变。已关闭自动更新的玩家仍需手动更新。</p>
+          {dialog.channel === 'beta' ? (
+            <Banner kind="warn">Beta 是测试版本，可能遇到尚未解决的问题。</Banner>
+          ) : (
+            <Banner>已安装更高版本的玩家会保留当前版本，等正式版更新后再升级。</Banner>
+          )}
+          {!busy && staleChannel ? (
+            <Banner kind="warn">
+              {status.error ?? status.data?.issue ?? '通道或版本已变化。'}请关闭窗口后重新核对。
+            </Banner>
+          ) : error && <Banner kind="error">{error}</Banner>}
+        </Sheet>
       )}
       {dialog?.kind === 'create' && (
         <Sheet

@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { generateKeyPairSync, verify } from 'node:crypto'
+import { generateKeyPairSync, sign, verify } from 'node:crypto'
 import { link, mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -126,6 +126,61 @@ test('signed player feed serves the exact active packages, invalidates changed d
   await assert.rejects(service.manifest())
   await write('catalog.json', '{}')
   await assert.rejects(service.status())
+})
+
+test('launcher channels keep the legacy signed offer, authenticate both labels and follow the next stable', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dyson-channels-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dir = join(root, 'launcher-release')
+  await mkdir(dir)
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  const origin = 'https://example.invalid'
+  const service = new Distribution({ config: { dataDir: root, mode: 'windows', publicOrigin: origin } } as unknown as Control)
+  const write = (name: string, value: string | Buffer) => writeFile(join(dir, name), value)
+  await write('signing.key', privateKey.export({ format: 'der', type: 'pkcs8' }))
+  await write('launcher.zip', 'base')
+  await write('release.json', JSON.stringify({ version: '1.6.3', sha256: sha('base'), size: 4, catalog: sha('') }))
+  const signedProgram = async (name: string, version: string, displayVersion: string, zip: string) => {
+    const payload = Buffer.from(JSON.stringify({
+      kind: 'zhuguang-local-program-v1', origin, version, displayVersion, sha256: sha(zip), size: zip.length
+    }))
+    await write('program-' + sha(zip) + '.zip', zip)
+    await write(name, JSON.stringify({ payload: payload.toString('base64url'),
+      signature: sign('sha256', payload, { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url') }))
+  }
+  const inspect = (envelope: { payload: string; signature: string }) => {
+    const bytes = Buffer.from(envelope.payload, 'base64url')
+    assert.ok(verify('sha256', bytes, { key: publicKey, dsaEncoding: 'ieee-p1363' },
+      Buffer.from(envelope.signature, 'base64url')))
+    return JSON.parse(bytes.toString())
+  }
+  const read = async (channel?: 'follow' | 'stable' | 'beta') =>
+    inspect(JSON.parse((await service.launcherUpdate(undefined, channel)).toString()))
+  await signedProgram('beta-program.json', '1.6.5', '1.6.4-beta.1', 'preview')
+  assert.equal((await read('follow')).displayVersion, '1.6.3')
+  assert.equal((await read('beta')).displayVersion, '1.6.4-beta.1')
+  await service.setDefaultChannel('beta', 'stable', () => {})
+  const legacy = await read()
+  assert.equal(legacy.version, '1.6.5')
+  assert.deepEqual(Object.keys(legacy).sort(), ['expiresAt','issuedAt','kind','origin','schema','sha256','size','version'])
+  const channel = await read('follow')
+  assert.equal(channel.channel, 'follow')
+  assert.equal(channel.defaultChannel, 'beta')
+  assert.equal(channel.displayVersion, '1.6.4-beta.1')
+  assert.equal(inspect(channel.offer).sha256, legacy.sha256)
+  assert.equal((await read('stable')).displayVersion, '1.6.3')
+  await assert.rejects(service.launcherUpdate(legacy.sha256, 'stable'), { status: 409 })
+  assert.equal((await service.launcherUpdate(legacy.sha256)).toString(), 'preview')
+  assert.equal((await service.launcherUpdate(sha('base'), 'stable')).toString(), 'base')
+  await signedProgram('active-program.json', '1.6.6', '1.6.4', 'final')
+  for (const name of ['stable','beta','follow'] as const) {
+    const route = await read(name)
+    assert.equal(route.displayVersion, '1.6.4')
+    assert.equal(inspect(route.offer).version, '1.6.6')
+  }
+  await write('beta-program.json', '{}')
+  await assert.rejects(read('beta'), { status: 503 })
+  assert.equal((await read('stable')).displayVersion, '1.6.4')
 })
 
 test('launcher downloads share verified bytes and recheck changed releases, links and keys', async t => {

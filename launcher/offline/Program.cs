@@ -30,6 +30,7 @@ internal static class Tests
             }
             if (args.Length != 0) throw new ArgumentException();
             await Exercise(fixture.FullName);
+            await LauncherUpdates(Path.Join(fixture.FullName, "launcher"));
             JoinDefaultsChecks.Run(Path.Join(fixture.FullName, "addresses"));
             PlayerNicknameChecks.Run();
         }
@@ -247,5 +248,184 @@ internal static class Tests
         Require(!app.Busy && !app.State.Inspecting && app.State.Preflight == null
             && app.State.Phase == "ready" && game.Starts == 1 && game.Installs == 0, "cancelled inspection");
         Console.WriteLine("PASS explicit and cancelled inspections suppress this countdown only");
+    }
+
+    private static async Task LauncherUpdates(string root)
+    {
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var server = new FixtureServer(signer);
+        using var client = new HttpClient(server);
+        var pin = SiteBinding.Fingerprint(signer.ExportSubjectPublicKeyInfo());
+        var game = new TestGame();
+        var settings = new SettingsStore(root);
+        var stable = new FixtureServer.Offer("1.6.4");
+        var beta = new FixtureServer.Offer("1.6.5", "1.6.4-beta.1", "beta");
+        var checks = server.LauncherChecks;
+        var downloads = server.LauncherDownloads;
+        async Task<Coordinator> Open()
+        {
+            var coordinator = new Coordinator(root, null, client, game, _ => { })
+                { Updates = new AppUpdates(root, pin, game.Running) };
+            await coordinator.Handle(new("ready"));
+            return coordinator;
+        }
+        var app = await Open();
+        Task Send(string action) => app.Handle(new(action));
+        Task Channel(string channel) => app.Handle(new("updateChannel", UpdateChannel: channel));
+
+        Require(AppUpdates.Order("1.6.3") < AppUpdates.Order("1.6.4-beta.1")
+            && AppUpdates.Order("1.6.4-beta.2") < AppUpdates.Order("1.6.4-beta.10")
+            && AppUpdates.Order("1.6.4-beta.65534") < AppUpdates.Order("1.6.4"), "numeric beta ordering and final release");
+        Require(JsonSerializer.Deserialize<Preferences>("""{"Invitation":"old","AutoLaunch":true,"AutoUpdate":false}""")
+            is { UpdateChannel: "follow", AutoLaunch: true, AutoUpdate: false }, "legacy update preferences");
+        await app.Handle(new("setup", server.Invitation));
+        await Send("editNickname");
+        await app.Handle(new("saveNickname", Nickname: "更新测试"));
+        Require(settings.Read() is { UpdateChannel: "follow", AutoUpdate: true } && app.State.Nickname == "更新测试",
+            "default update preferences");
+        server.Launcher = beta;
+        game.Kind = "busy";
+        app = await Open();
+        await app.Tick();
+        Require(app.State.Phase == "running" && checks.Count == 0, "checked while playing");
+        game.Kind = "ready";
+        var before = Snapshot(root);
+        var manifests = server.Manifests;
+        await app.Tick();
+        await app.Tick();
+        Require(app.State is { Phase: "ready", UpdateChannel: "follow", HostChannel: "beta" }
+            && app.State.AvailableVersion == beta.DisplayVersion && !app.Busy && checks is ["follow"]
+            && downloads.Count == 0 && before.SequenceEqual(Snapshot(root)), "exit must only check signed metadata once");
+        await Send("launch");
+        await Send("launch");
+        await Send("sync");
+        Require(app.State.Phase == "updateChoice" && app.State.AvailableVersion == beta.DisplayVersion
+            && game.Starts == 0 && server.Manifests == manifests && downloads.Count == 0, "duplicate launch bypassed update choice");
+        await Send("cancel");
+        await Send("acceptUpdate");
+        await Send("skipUpdate");
+        Require(app.State.Phase == "ready" && game.Starts == 0 && server.Manifests == manifests
+            && downloads.Count == 0, "closed choice must ignore stale commands");
+        await Send("launch");
+        server.Version++;
+        await Send("skipUpdate");
+        await Send("skipUpdate");
+        Require(app.State is { Phase: "running", AvailableVersion: "" } && game.Starts == 1
+            && server.Manifests == manifests + 1 && downloads.Count == 0 && settings.Read()!.AutoUpdate
+            && File.ReadAllText(Path.Join(app.ActiveFolder()!, FixtureServer.TestMod)).EndsWith(" 2", StringComparison.Ordinal),
+            "skip once must still sync changed mods and start exactly once");
+        Console.WriteLine("PASS exit notification / repeated clicks / dismissal / skip once with signed mod sync");
+
+        server.HoldLauncher = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var count = checks.Count;
+        var exit = app.Tick();
+        var launch = Send("launch");
+        await Send("launch");
+        Require(!exit.IsCompleted && !launch.IsCompleted && checks.Count == count + 1 && game.Starts == 1,
+            "launch did not share the pending exit check");
+        server.HoldLauncher.SetResult();
+        await Task.WhenAll(exit, launch).WaitAsync(TimeSpan.FromSeconds(5));
+        server.HoldLauncher = null;
+        Require(app.State.Phase == "updateChoice" && app.State.AvailableVersion == beta.DisplayVersion
+            && app.State.HostChannel == "beta" && checks.Count == count + 1,
+            $"late exit response: phase={app.State.Phase}, version={app.State.AvailableVersion}, " +
+            $"host={app.State.HostChannel}, requests={checks.Count - count}, starts={game.Starts}");
+        server.Launcher = stable;
+        await Send("acceptUpdate");
+        Require(app.State.Phase == "ready" && checks.Count == count + 2 && downloads.Count == 0
+            && game.Starts == 1, "changed offer downloaded without renewed consent");
+        server.Launcher = stable with { Legacy = true };
+        await Send("launch");
+        Require(app.State is { Phase: "updateChoice", HostChannel: "stable" } && app.State.AvailableVersion == stable.Version,
+            "legacy signed offer should reset the host channel to stable");
+        await Send("skipUpdate");
+        Console.WriteLine("PASS in-flight exit check shared with launch / changed release refused / legacy signed offer");
+
+        foreach (var invalid in new[]
+        {
+            stable with { Fault = FixtureServer.OfferFault.BadChannelSignature },
+            stable with { Fault = FixtureServer.OfferFault.BadReleaseSignature },
+            stable with { Fault = FixtureServer.OfferFault.Expired },
+            stable with { Echo = "beta" },
+            beta with { DefaultChannel = "stable" },
+            beta with { DisplayVersion = "1.6.4-beta.01" },
+            beta with { DisplayVersion = "1.6.3-beta.1" },
+            stable with { Version = "1.6.2" },
+            stable with { Version = AppUpdates.VersionText },
+            stable with { Fault = FixtureServer.OfferFault.Offline }
+        })
+        {
+            server.Launcher = invalid;
+            count = checks.Count;
+            manifests = server.Manifests;
+            var starts = game.Starts;
+            await app.Tick();
+            Require(app.State is { Phase: "ready", AvailableVersion: "" } && checks.Count == count + 1
+                && !app.State.Message.Contains("private"), "invalid exit notification: " + invalid);
+            await Send("launch");
+            Require(app.State.Phase == "running" && game.Starts == starts + 1 && server.Manifests == manifests + 1
+                && checks.Count == count + 2 && downloads.Count == 0, "failed check must allow normal sync: " + invalid);
+        }
+        server.Launcher = new(AppUpdates.VersionText);
+        await app.Tick();
+        server.Launcher = stable;
+        await Send("launch");
+        Require(app.State.Phase == "updateChoice" && app.State.AvailableVersion == stable.Version,
+            "launch missed a release published after exit");
+        await Send("cancel");
+        Console.WriteLine("PASS forged signatures / expiry / channel mismatch / downgrade / offline fallback / fresh launch check");
+
+        await Channel("stable");
+        await Channel("unsupported");
+        server.Launcher = beta;
+        app = await Open();
+        Require(app.State is { UpdateChannel: "stable", AvailableVersion: "" } && checks[^1] == "stable"
+            && downloads.Count == 0, "stable preference accepted beta on cold start");
+        await Send("launch");
+        Require(app.State.Phase == "running" && downloads.Count == 0, "stable preference prompted for beta");
+        server.Launcher = stable;
+        server.HoldLauncher = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var late = app.Tick();
+        Require(!late.IsCompleted && !app.Busy, "background exit check blocked the settings");
+        await app.Handle(new("updatePreference", AutoUpdate: false));
+        server.HoldLauncher.SetResult();
+        await late.WaitAsync(TimeSpan.FromSeconds(5));
+        server.HoldLauncher = null;
+        Require(app.State is { AutoUpdate: false, AvailableVersion: "" }, "late response restored a disabled offer");
+        await Channel("beta");
+        count = checks.Count;
+        await Send("launch");
+        await app.Tick();
+        app = await Open();
+        await Send("launch");
+        Require(app.State is { AutoUpdate: false, UpdateChannel: "beta", Phase: "running", AvailableVersion: "" }
+            && checks.Count == count && downloads.Count == 0, "disabled updates still checked on exit, reopen or launch");
+        await app.Handle(new("updatePreference", AutoUpdate: true));
+        server.Launcher = beta with { DefaultChannel = "stable" };
+        await app.Tick();
+        Require(app.State.HostChannel == "stable" && app.State.AvailableVersion == beta.DisplayVersion
+            && checks[^1] == "beta" && downloads.Count == 0, "explicit beta preference ignored");
+        await Send("launch");
+        count = checks.Count;
+        await Send("acceptUpdate");
+        Require(checks.Count == count + 1 && checks[^1] == "beta" && downloads is ["beta"]
+            && app.State.Phase == "ready" && app.Updates!.Pending == null, "accept must recheck, use same channel and reject bad ZIP");
+        server.Launcher = stable;
+        await Send("launch");
+        Require(app.State.Phase == "updateChoice" && app.State.AvailableVersion == stable.Version && checks[^1] == "beta",
+            "beta subscribers should still see a newer stable build");
+        await Send("cancel");
+        var installed = new FixtureServer.Offer("1.6.6", "1.6.5-beta.1", "beta");
+        server.SeedSelection(root, app.Updates!, installed);
+        await Channel("stable");
+        app = await Open();
+        await Send("launch");
+        Require(app.State is { Phase: "running", AvailableVersion: "", UpdateChannel: "stable" }
+            && app.Updates!.Installed()?.Release.Version == installed.Version && downloads is ["beta"],
+            "leaving beta attempted to downgrade the selected build");
+        await Channel("follow");
+        Require(settings.Read() is { UpdateChannel: "follow", AutoUpdate: true, AutoLaunch: false }
+            && server.Unexpected == 0 && game.Installs == 0, "channel round trip or unexpected service calls");
+        Console.WriteLine("PASS channel preferences / opt out / explicit download with fresh verification / no downgrade leaving beta");
     }
 }

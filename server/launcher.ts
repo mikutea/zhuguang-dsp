@@ -251,8 +251,12 @@ export class Launcher {
     const archive = /^\/api\/player\/(packages|launcher)\/([a-f0-9]{64})$/.exec(path ?? '')
     let bytes: Buffer
     if (path === '/api/player/manifest') bytes = await this.distribution.manifest()
-    else if (path === '/api/player/launcher') bytes = await this.distribution.launcherUpdate()
-    else if (archive?.[1] === 'launcher') bytes = await this.distribution.launcherUpdate(archive[2])
+    else if (path === '/api/player/launcher' || archive?.[1] === 'launcher') {
+      const channel = req.headers['x-zhuguang-channel']
+      if (channel !== undefined && channel !== 'follow' && channel !== 'stable' && channel !== 'beta')
+        throw new Problem(400, 'CHANNEL', '启动器更新通道无效。')
+      bytes = await this.distribution.launcherUpdate(archive?.[2], channel)
+    }
     else if (archive?.[1] === 'packages') {
       if (this.broker.status() !== 'absent') this.entry.requireSession(id,req.headers['x-zhuguang-session'])
       bytes = await this.distribution.package(archive[2])

@@ -31,6 +31,10 @@ const named = z
   .max(180)
   .regex(/^[^/\\:\u0000-\u001f]+$/)
 const revision = z.number().int().positive()
+const launcherChannel = z.enum(['stable', 'beta'])
+const channelChange = z
+  .strictObject({ channel: launcherChannel, expected: launcherChannel, confirmed: z.literal(true) })
+  .refine(body => body.channel !== body.expected)
 const period = z.enum(['1h', '6h', '24h', '7d'])
 const action = z.discriminatedUnion('type', [
   z.strictObject({ type: z.enum(['save', 'start', 'stop', 'restart']) }),
@@ -350,28 +354,28 @@ export async function buildServer(control: Control, webDir?: string, runtime?: R
   })
   const playerPage = (control.config.web ?? defaults).playerPath
   if (playerPage) mountPublicLauncher(server, distribution)
-  function admissionChanged<T>(result: T) {
-    // Only wake the existing authenticated stream. Never send application data
-    // to subscribers or let a failed stream lose a committed receipt or invite.
+  function launcherChanged<T>(result: T) {
+    // Wake the authenticated stream without sending data to subscribers.
+    // A failed notification must not hide a committed change from the caller.
     try {
       control.updates.emit('changed')
     } catch {
-      // The next overview read also reconciles the queue.
+      // The next read also reconciles the current state.
     }
     return ok(result)
   }
   server.post(admissionRoutes.apply, { bodyLimit: 2048 }, async (req, res) => {
     if (!playerPage) throw new Problem(404, 'CLOSED', '房主尚未开放入服申请。')
-    return res.status(201).send(admissionChanged(admission.apply(req.body, res)))
+    return res.status(201).send(launcherChanged(admission.apply(req.body, res)))
   })
   server.post(admissionRoutes.status, { bodyLimit: 256 }, async (req, res) =>
     ok(admission.status(req.body, res))
   )
   server.post(admissionRoutes.claim, { bodyLimit: 256 }, async (req, res) =>
-    admissionChanged(await admission.claim(req.body, res))
+    launcherChanged(await admission.claim(req.body, res))
   )
   server.post(admissionRoutes.forgetContact, { bodyLimit: 256 }, async (req, res) =>
-    admissionChanged(admission.forgetContact(req.body, res))
+    launcherChanged(admission.forgetContact(req.body, res))
   )
   server.get('/api/launcher/applications', async () => ok(admission.list()))
   server.post<{ Params: { id: string } }>(
@@ -380,7 +384,7 @@ export async function buildServer(control: Control, webDir?: string, runtime?: R
       if (req.raw.url !== '/api/launcher/applications/' + req.params.id + '/contact')
         throw new Problem(400, 'INPUT', '请使用申请详情中的联系入口。')
       const result = admission.contact(req.params, req.body)
-      return 'cleared' in result ? admissionChanged(result) : ok(result)
+      return 'cleared' in result ? launcherChanged(result) : ok(result)
     }
   )
   server.post('/api/launcher/applications/:id', { bodyLimit: 256 }, async (req, res) => {
@@ -388,12 +392,22 @@ export async function buildServer(control: Control, webDir?: string, runtime?: R
       auth.guard(req)
       if (res.raw.destroyed) throw new Problem(499, 'CANCELLED', '审核请求已取消。')
     })
-    return admissionChanged(result)
+    return launcherChanged(result)
   })
   const localDistribution = control.config.mode === 'windows' && control.config.web?.playerPath === null &&
     !control.config.publicOrigin && !control.config.directZip && !control.config.directSha256
+  const siteDistribution = control.config.mode === 'windows' && !!control.config.publicOrigin
   server.get('/api/launcher', async req => {
     const status = await launcher.status()
+    if (siteDistribution && status.release) {
+      try {
+        const { defaultChannel, stable, beta } = await distribution.channels()
+        status.channels = { defaultChannel, stable, beta }
+      } catch {
+        // A channel read failure must not prevent the owner from revoking invitations.
+        status.issue = '暂时无法读取本站的启动器更新通道。'
+      }
+    }
     auth.guard(req)
     if (localDistribution) {
       const { id, value } = control.db.settings
@@ -401,6 +415,19 @@ export async function buildServer(control: Control, webDir?: string, runtime?: R
       status.local = { base: id, address, revision: address ? control.addons.distributionRevision() : 0 }
     }
     return ok(status)
+  })
+  const channelPath = '/api/launcher/channel'
+  server.post(channelPath, { bodyLimit: 256 }, async (req, res) => {
+    if (req.raw.url !== channelPath) throw new Problem(400, 'INPUT', '请从客户端管理页切换更新通道。')
+    if (!siteDistribution) throw new Problem(403, 'CHANNEL', '仅已配置 HTTPS 站点的 Windows 服可设置更新通道。')
+    const { channel, expected } = channelChange.parse(req.body)
+    if (!(await launcher.status()).release)
+      throw new Problem(503, 'UNAVAILABLE', '启动器尚未就绪，请重新核对发行包。')
+    await distribution.setDefaultChannel(channel, expected, () => {
+      auth.guard(req)
+      if (res.raw.destroyed) throw new Problem(499, 'CANCELLED', '切换更新通道的请求已取消。')
+    })
+    return launcherChanged({ defaultChannel: channel })
   })
   let exporting = false
   server.post('/api/clients/lan', { bodyLimit: 192 }, async (req,res) => {

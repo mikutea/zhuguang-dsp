@@ -7,7 +7,7 @@ async function readLauncher(): Promise<PublicLauncher> {
   })
   if (!response.ok) throw new Error('unavailable')
   const {data} = await response.json()
-  if (!data || typeof data.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(data.version)
+  if (!data || typeof data.version !== 'string' || !/^\d{1,5}\.\d{1,5}\.\d{1,5}(?:-beta\.[1-9]\d{0,4})?$/.test(data.version)
     || !Number.isSafeInteger(data.size) || data.size <= 0 || data.size > 192 * 1024 ** 2
     || typeof data.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(data.sha256)) throw new Error('invalid')
   return data

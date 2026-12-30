@@ -2,9 +2,10 @@ import { createPrivateKey, createPublicKey, sign, verify, type KeyObject } from 
 import { lstat, rm } from 'node:fs/promises'
 import { z } from 'zod'
 import type { PublicLauncher } from '../shared/portal.js'
+import type { LauncherChannel } from '../shared/launcher.js'
 import type { Control } from './control.js'
 import { bindSiteArchive } from './siteArchive.js'
-import { compareVersions, decode, stableVersion, verifyAsset, verifyStable } from './upgrades/stable.js'
+import { compareVersions, decode, displayVersion, stableVersion, verifyAsset, verifyStable } from './upgrades/stable.js'
 import { room } from './upgrades/slots.js'
 import { Problem } from './config.js'
 import { readBytes } from './host/io.js'
@@ -31,11 +32,26 @@ const siteProgram = z.strictObject({
   kind: z.literal('zhuguang-local-program-v1'),
   origin: z.string(),
   version: stableVersion,
+  displayVersion: displayVersion.optional(),
   sha256: checksum,
   size: z.number().int().positive().max(maxCache)
 })
 const programProof = z.strictObject({ payload: z.string(), signature: z.string() })
 const programFile = 'active-program.json'
+const channelFile = 'default-channel.json'
+type ChannelChoice = LauncherChannel | 'follow'
+const channelPreference = z.strictObject({
+  kind: z.literal('zhuguang-default-channel-v1'),
+  origin: z.string(),
+  defaultChannel: z.enum(['stable', 'beta'])
+})
+function verifiedPointer(bytes: Buffer, signing: KeyObject) {
+  const proof = programProof.parse(parseJSON(bytes))
+  const raw = decode(proof.payload)
+  if (!verify('sha256', raw, { key: createPublicKey(signing), dsaEncoding: 'ieee-p1363' },
+      decode(proof.signature))) unavailable()
+  return parseJSON(raw)
+}
 export const launcherMeta = z.strictObject({
   version,
   size: z
@@ -164,7 +180,7 @@ export class Distribution {
   constructor(private readonly control: Control) {}
 
   // A launcher repair must still work when the mod catalog or live game is unavailable.
-  private async launcherRelease() {
+  private async launcherRelease(requested: ChannelChoice = 'follow') {
     const { dataDir, mode, publicOrigin } = this.control.config
     if (
       mode !== 'windows' ||
@@ -185,29 +201,49 @@ export class Distribution {
     const publicKey = createPublicKey(signing).export({ type: 'spki', format: 'der' }).toString('base64url')
     // Only the program moves. The operator's original catalog stays authoritative.
     let archiveName = 'launcher.zip'
+    const preference = await read(await safe(dir, channelFile), 4096)
+    const route = preference ? channelPreference.parse(verifiedPointer(preference, signing)) : null
+    if (route && route.origin !== publicOrigin) unavailable()
+    const defaultChannel = route?.defaultChannel ?? 'stable'
+    const selected = requested === 'follow' ? defaultChannel : requested
+    let label = launch.version
     const active = await read(await safe(dir, programFile), 4096)
     if (active) {
-      const proof = programProof.parse(parseJSON(active))
-      const payload = decode(proof.payload)
-      if (!verify('sha256', payload, { key: createPublicKey(signing), dsaEncoding: 'ieee-p1363' },
-          decode(proof.signature))) unavailable()
-      const program = siteProgram.parse(parseJSON(payload))
+      const program = siteProgram.parse(verifiedPointer(active, signing))
       if (program.origin !== publicOrigin) unavailable()
-      if (compareVersions(program.version, launch.version) > 0) {
+      const stable = stableVersion.parse(program.displayVersion ?? program.version)
+      if (compareVersions(stable, label) > 0) {
+        label = stable
         launch.version = program.version
         launch.sha256 = program.sha256
         launch.size = program.size
         archiveName = 'program-' + program.sha256 + '.zip'
       }
     }
+    // Both channels use the same catalog, issuer and admission service. A newer stable supersedes a beta.
+    if (selected === 'beta') {
+      const candidate = await read(await safe(dir, 'beta-program.json'), 4096)
+      if (candidate) {
+        const beta = siteProgram.parse(verifiedPointer(candidate, signing))
+        if (beta.origin !== publicOrigin || !beta.displayVersion || !beta.displayVersion.includes('-beta.')) unavailable()
+        if (compareVersions(beta.displayVersion, label) > 0) {
+          if (compareVersions(beta.version, launch.version) <= 0) unavailable()
+          label = beta.displayVersion
+          launch.version = beta.version
+          launch.sha256 = beta.sha256
+          launch.size = beta.size
+          archiveName = 'program-' + beta.sha256 + '.zip'
+        }
+      }
+    }
     const file = await lstat(await safe(dir, archiveName), { bigint: true })
     if (!file.isFile() || file.nlink !== 1n || file.size !== BigInt(launch.size)) unavailable()
     const stamp = [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(':')
-    const identity = JSON.stringify([dir, publicOrigin, publicKey, launch.version, launch.sha256, stamp])
-    return { dir, origin: publicOrigin, launch, signing, publicKey, identity, archiveName, active }
+    const identity = JSON.stringify([dir, publicOrigin, publicKey, launch.version, label, launch.sha256, stamp, defaultChannel])
+    return { dir, origin: publicOrigin, launch, label, requested, defaultChannel, signing, publicKey, identity, archiveName, active }
   }
-  private async release() {
-    const r = await this.launcherRelease()
+  private async release(requested: ChannelChoice = 'follow') {
+    const r = await this.launcherRelease(requested)
     const data = await fixed(r.dir, 'catalog.json', 1024 ** 2, r.launch.catalog)
     const catalog = launcherCatalog.parse(parseJSON(data))
     return { ...r, catalog }
@@ -217,7 +253,7 @@ export class Distribution {
     // path to serve bytes after hashing, and reject a rollout during that read.
     if (this.archive?.identity === r.identity) return this.archive.bytes
     const bytes = fixed(r.dir, r.archiveName, r.launch.size, r.launch.sha256).then(async data => {
-      if (data.length !== r.launch.size || (await this.launcherRelease()).identity !== r.identity)
+      if (data.length !== r.launch.size || (await this.launcherRelease(r.requested)).identity !== r.identity)
         unavailable()
       return data
     })
@@ -335,7 +371,7 @@ export class Distribution {
         requiresEntry: !!r.catalog.entry,
         publicKey: r.publicKey,
         size: r.launch.size,
-        version: r.launch.version,
+        version: r.label,
         sha256: r.launch.sha256,
         count: packages.length - 1 - (r.catalog.entry ? 1 : 0)
       }
@@ -344,8 +380,50 @@ export class Distribution {
   async launcher() {
     return validated(async () => this.verifiedArchive(await this.release()))
   }
-  private async currentLauncher(hash?: string) {
-    const r = await validated(() => this.launcherRelease())
+  async channels() {
+    return validated(async () => {
+      const stable = await this.launcherRelease('stable')
+      const beta = await this.launcherRelease('beta')
+      return { defaultChannel: stable.defaultChannel, stable: stable.label, beta: beta.label === stable.label ? null : beta.label }
+    })
+  }
+  private changingChannel = false
+  async setDefaultChannel(next: LauncherChannel, expected: LauncherChannel, guard: () => void) {
+    const conflict = () => new Problem(409, 'CHANNEL', '启动器通道或版本已变化，请刷新后重试。')
+    if (this.changingChannel) throw conflict()
+    this.changingChannel = true
+    try {
+      const before = await validated(() => this.launcherRelease(next))
+      if (before.defaultChannel !== expected) throw conflict()
+      if (next === expected) return
+      if (next === 'beta' && !before.label.includes('-beta.'))
+        throw new Problem(409, 'CHANNEL', '本站还没有可用的 Beta 版本。')
+      await validated(() => this.verifiedArchive(before))
+      const pointer = await safe(before.dir, channelFile)
+      const prior = await read(pointer, 4096)
+      const choice = channelPreference.parse({ kind: 'zhuguang-default-channel-v1', origin: before.origin, defaultChannel: next })
+      const fresh = signed(choice, before.signing)
+      if ((await this.launcherRelease(next)).identity !== before.identity) throw conflict()
+      guard()
+      await atomic(pointer, fresh)
+      try {
+        const after = await this.launcherRelease()
+        if (after.defaultChannel !== next || after.launch.sha256 !== before.launch.sha256 || after.publicKey !== before.publicKey)
+          throw conflict()
+        await this.verifiedArchive(after)
+      } catch (err) {
+        if ((await read(pointer, 4096))?.equals(fresh)) {
+          if (prior) await atomic(pointer, prior)
+          else await rm(pointer)
+        }
+        throw err
+      }
+    } finally {
+      this.changingChannel = false
+    }
+  }
+  private async currentLauncher(hash?: string, requested: ChannelChoice = 'follow') {
+    const r = await validated(() => this.launcherRelease(requested))
     if (hash !== undefined && hash !== r.launch.sha256)
       throw new Problem(409, 'REFRESH', '启动器版本已变化，请重新检查更新。')
     const archive = await validated(() => this.verifiedArchive(r))
@@ -353,8 +431,8 @@ export class Distribution {
   }
   async publicLauncher(hash?: string) {
     const { r, archive } = await this.currentLauncher(hash)
-    const { version, size, sha256 } = r.launch
-    const info: PublicLauncher = { version, size, sha256 }
+    const { size, sha256 } = r.launch
+    const info: PublicLauncher = { version: r.label, size, sha256 }
     return { info, archive }
   }
   // A claim checks the pinned release, never the live inventory or the game directory.
@@ -370,13 +448,13 @@ export class Distribution {
   }
   async programVersion() {
     if (this.control.config.mode !== 'windows' || !this.control.config.publicOrigin) return null
-    return (await this.release()).launch.version
+    return (await this.release('stable')).label
   }
   async publishProgram(proof: Buffer, generic: Buffer, reserve: () => Promise<() => void>) {
     const release = verifyStable(proof)
     verifyAsset(release.assets.site, generic)
-    const before = await this.release()
-    if (compareVersions(release.version, before.launch.version) <= 0)
+    const before = await this.release('stable')
+    if (compareVersions(release.version, before.label) <= 0)
       throw new Problem(409, 'UPDATE', '站点已是相同或更高版本。')
     const issuer = await this.admissionIssuer()
     if (issuer.origin !== before.origin || issuer.publicKey !== before.publicKey) unavailable()
@@ -394,11 +472,11 @@ export class Distribution {
       await atomic(target, bytes)
       const snapshot = await fixed(before.dir, 'program-' + program.sha256 + '.zip', bytes.length, program.sha256)
       if (snapshot.length !== bytes.length) unavailable()
-      const current = await this.release()
+      const current = await this.release('stable')
       if (current.identity !== before.identity || current.launch.catalog !== before.launch.catalog) unavailable()
       await atomic(pointer, fresh)
       try {
-        const after = await this.launcherRelease()
+        const after = await this.launcherRelease('stable')
         if (after.launch.sha256 !== program.sha256 || after.publicKey !== before.publicKey) unavailable()
         await this.verifiedArchive(after)
       } catch (err) {
@@ -419,13 +497,13 @@ export class Distribution {
       } catch { /* Preserve files that have been changed by the operator. */ }
     }
   }
-  async launcherUpdate(hash?: string) {
-    const { r, archive } = await this.currentLauncher(hash)
+  async launcherUpdate(hash?: string, channel?: ChannelChoice) {
+    const { r, archive } = await this.currentLauncher(hash, channel)
     if (hash !== undefined) return archive
     return validated(async () => {
       const { version, sha256, size } = r.launch
       const issuedAt = Math.floor(Date.now() / 1000)
-      return signed(
+      const offer = signed(
         {
           schema: 1,
           kind: 'zhuguang-launcher-win-x64',
@@ -438,6 +516,10 @@ export class Distribution {
         },
         r.signing
       )
+      // Existing launchers strictly parse the inner release and persist it for offline verification.
+      if (channel === undefined) return offer
+      return signed({ schema: 1, kind: 'zhuguang-channel-v1', channel, defaultChannel: r.defaultChannel,
+        displayVersion: r.label, offer: programProof.parse(parseJSON(offer)) }, r.signing)
     })
   }
   async manifest() {

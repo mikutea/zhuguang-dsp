@@ -190,6 +190,8 @@ progress::-webkit-progress-value {background:linear-gradient(90deg,#ffc258,#fff2
 .settings-row {margin-top:1em;padding-top:1em;border-top:1px solid #c5ba9e75}
 .sheet-body:has(.bootstrap-settings) .settings-row {margin-top:.72em;padding-top:.72em}
 .settings-row p {font-size:.91em;margin-top:.2em;color:#5c6879}
+#update-channel {flex:none;max-width:100%;font:inherit;font-weight:600;color:#243b58;background:#fffdf5;border:1px solid #a7a08c;border-radius:.55em;padding:.56em .65em;cursor:pointer}
+#update-channel:focus-visible {outline:2px solid #22668d;outline-offset:2px}
 .sheet .name-settings {border:0;padding-top:0;margin:0 0 1em}
 .name-settings>div {min-width:0}
 .sheet.nickname {width:min(29em,94vw)}

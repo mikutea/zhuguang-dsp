@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>《戴森球计划》Nebula 联机工具</strong><br>
-  1.6.3 正式版 · Windows x64 · 局域网联机无需域名
+  前瞻版 1.6.4-beta.1 · 下方下载为正式版 1.6.3 · Windows x64
 </p>
 
 <p align="center">

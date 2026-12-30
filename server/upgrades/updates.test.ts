@@ -11,35 +11,79 @@ import { demoConfig } from '../config.js'
 import { Control } from '../control.js'
 import { redirect } from './github.js'
 import { actionSchema, SystemUpdates } from './service.js'
+import { loadSelection, saveSelection } from './slots.js'
 import {
   assetName,
   compareVersions,
   decode,
+  displayVersion,
   maxZip,
   parseRelease,
   spki,
+  stableVersion,
   verifyAsset,
   verifyStable
 } from './stable.js'
 
+const stable = '1.6.3'
+const beta = '1.6.4-beta.1'
 const component = (name: 'host' | 'lan' | 'site') => ({
-  name: assetName(name, version),
+  name: assetName(name, stable),
   size: 55,
   sha256: 'a'.repeat(64)
 })
 const payload = {
   schema: 1,
   kind: 'zhuguang-stable-win-x64',
-  version,
+  version: stable,
   publishedAt: Math.floor(Date.now() / 1000),
   assets: { host: component('host'), lan: component('lan'), site: component('site') }
 }
 const json = (o: unknown) => Buffer.from(JSON.stringify(o))
 
+test('local versions match package metadata and order numbered betas before the stable patch', async () => {
+  const pkg = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
+  const lock = JSON.parse(await readFile(new URL('../../package-lock.json', import.meta.url), 'utf8'))
+  assert.equal(displayVersion.parse(version), pkg.version)
+  assert.equal(lock.version, version)
+  assert.equal(lock.packages[''].version, version)
+  const ordered = [stable, beta, '1.6.4-beta.2', '1.6.4-beta.10', '1.6.4-beta.65534', '1.6.4']
+  for (const [i, left] of ordered.entries())
+    for (const [j, right] of ordered.entries())
+      assert.equal(Math.sign(compareVersions(left, right)), Math.sign(i - j))
+  assert(displayVersion.safeParse('65534.65534.65534-beta.65534').success)
+  for (const suffix of ['', '0', '01', '65535', '-1', '1+build', '1.2', '1-beta.2', '1 '])
+    assert.throws(() => compareVersions('1.6.4-beta.' + suffix, stable))
+  for (const base of ['01.6.4', '1.65535.4', '1.6', '1.6.4.0'])
+    assert.throws(() => compareVersions(stable, base + '-beta.1'))
+})
+
+test('a beta may be the local base and rollback target, never a downloaded update slot', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'zg-slots-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const current = await loadSelection(dir)
+  assert.equal(current.base, version)
+  await saveSelection(dir, current)
+  assert.deepEqual(await loadSelection(dir), current)
+  await saveSelection(dir, { ...current, base: beta, failed: beta })
+  const slot = { version: beta, digest: 'a'.repeat(64) }
+  await assert.rejects(saveSelection(dir, { ...current, active: slot }))
+  await assert.rejects(saveSelection(dir, { ...current, previous: slot }))
+  await assert.rejects(saveSelection(dir, { ...current, base: stable, failed: beta }))
+  assert(actionSchema.safeParse({ action: 'rollback', version: beta }).success)
+  for (const action of ['install', 'publish']) {
+    assert(actionSchema.safeParse({ action, version: stable }).success)
+    assert.throws(() => actionSchema.parse({ action, version: beta }))
+  }
+})
+
 test('release trust is pinned, compares numeric versions and rejects alternate assets, keys and encodings', async () => {
   const pin = JSON.parse(await readFile(new URL('../../shared/update-key.json', import.meta.url), 'utf8'))
   assert.equal(spki, pin.spki)
   assert.deepEqual(parseRelease(json(payload)), payload)
+  assert.throws(() => stableVersion.parse(beta))
+  assert.throws(() => assetName('host', beta))
+  assert.throws(() => parseRelease(Buffer.from(JSON.stringify(payload).replaceAll(stable, beta))))
   assert(compareVersions('1.10.0', '1.9.11') > 0)
   for (const v of ['1.0.0-rc.1', '001.2.3', '4.65535.2', '1.2', '../', 'a'])
     assert.throws(() => compareVersions(v, version))
@@ -58,7 +102,7 @@ test('release trust is pinned, compares numeric versions and rejects alternate a
     assert.throws(() => verifyStable(data))
   for (const field of ['', 'dA==', 'dA+', 'dB']) assert.throws(() => decode(field))
   assert.throws(() => verifyAsset(component('host'), Buffer.alloc(55)))
-  assert.throws(() => actionSchema.parse({ action: 'install', version, path: 'custom.zip' }))
+  assert.throws(() => actionSchema.parse({ action: 'install', version: stable, path: 'custom.zip' }))
 })
 
 test('fixed GitHub release redirects cannot point at arbitrary hosts, tags or payloads', () => {
@@ -75,6 +119,7 @@ test('fixed GitHub release redirects cannot point at arbitrary hosts, tags or pa
     'https://example.org/',
     path + 'download/v1.6.3/other.zip',
     path + 'download/v1.6.3-rc/zhuguang-stable.json',
+    path + 'download/v' + beta + '/zhuguang-stable.json',
     exact.href + '?other=1'
   ])
     assert.throws(() => redirect(start, url))
@@ -102,6 +147,7 @@ test('only administrators see the updater, CSRF applies to binary requests and d
   const user = { ...headers, cookie: ticket.name + '=' + ticket.value }
   const admin = { ...user, 'x-csrf': session.json().data.csrf }
   const data = (await app.inject({ url, headers: user })).json().data
+  assert.equal(data.current, version)
   assert.equal(data.channel, 'demo')
   assert.equal(data.policy.mode, 'manual')
   assert.equal(data.installable, false)

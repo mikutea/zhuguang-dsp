@@ -82,7 +82,7 @@ internal sealed record Invite(Uri Origin, byte[] PublicKey, string Token)
 }
 internal sealed record Manifest(int Schema, long IssuedAt, long ExpiresAt, string Game, SyncPackage[] Packages);
 internal sealed record Envelope(string Payload, string Signature);
-internal sealed partial class Feed(Invite invite, HttpClient http)
+internal sealed partial class Feed(Invite invite, HttpClient http, string updateChannel = "follow")
 {
     private static readonly JsonSerializerOptions Strict = new(JsonSerializerDefaults.Web)
     {
@@ -114,6 +114,11 @@ internal sealed partial class Feed(Invite invite, HttpClient http)
         bound.CancelAfter(TimeSpan.FromMinutes(2));
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(invite.Origin, "/api/player/" + path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", invite.Token);
+        if (path == "launcher" || path.StartsWith("launcher/", StringComparison.Ordinal))
+        {
+            if (updateChannel is not ("follow" or "stable" or "beta")) throw new InvalidDataException();
+            request.Headers.Add("X-Zhuguang-Channel", updateChannel);
+        }
         if (deviceSession != null && path.StartsWith("packages/", StringComparison.Ordinal))
             request.Headers.Add("X-Zhuguang-Session", deviceSession);
         request.Headers.UserAgent.ParseAdd("Zhuguang/" + AppUpdates.VersionText);
@@ -185,7 +190,8 @@ internal sealed partial class Feed(Invite invite, HttpClient http)
 
 // The complete invitation stays inside the native host after enrollment.
 // The file is encrypted with the current Windows user's DPAPI key.
-internal sealed record Preferences(string Invitation, bool AutoLaunch = false, bool Hold = false, bool AutoUpdate = true);
+internal sealed record Preferences(string Invitation, bool AutoLaunch = false, bool Hold = false, bool AutoUpdate = true,
+    string UpdateChannel = "follow");
 internal sealed class SettingsStore(string root)
 {
     private static readonly byte[] Entropy = "Zhuguang:Player:1"u8.ToArray();
@@ -226,13 +232,35 @@ internal sealed record ReleaseProof(string PublicKey, Envelope Signed);
 
 internal sealed partial class Feed
 {
+    private sealed record ChannelOffer(int Schema, string Kind, string Channel, string DefaultChannel,
+        string DisplayVersion, Envelope Offer);
+    internal string? OfferedVersion { get; private set; }
+    internal string? HostChannel { get; private set; }
+
     internal async Task<ReleaseProof> Offer(CancellationToken stop)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(TimeSpan.FromSeconds(9));
         var raw = await Read("launcher", 12 * 1024, timeout.Token).ConfigureAwait(false);
-        return new(Convert.ToBase64String(invite.PublicKey),
-            JsonSerializer.Deserialize<Envelope>(raw, Strict) ?? throw new InvalidDataException());
+        var outer = JsonSerializer.Deserialize<Envelope>(raw, Strict) ?? throw new InvalidDataException();
+        var publisher = Convert.ToBase64String(invite.PublicKey);
+        OfferedVersion = HostChannel = null;
+        var bytes = VerifySignature(invite.PublicKey, outer);
+        using var doc = JsonDocument.Parse(bytes);
+        // Older sites serve a plain, signed numeric release. Keep the stored proof readable by older parents.
+        if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("kind", out var kind)
+            && kind.ValueKind == JsonValueKind.String && kind.GetString() == "zhuguang-launcher-win-x64")
+            return new(publisher, outer);
+        var route = JsonSerializer.Deserialize<ChannelOffer>(bytes, Strict) ?? throw new InvalidDataException();
+        if (route.Schema != 1 || route.Kind != "zhuguang-channel-v1" || route.Channel != updateChannel ||
+            route.DefaultChannel is not ("stable" or "beta") || route.Offer == null ||
+            string.IsNullOrEmpty(route.DisplayVersion)) throw new InvalidDataException();
+        var selected = updateChannel == "follow" ? route.DefaultChannel : updateChannel;
+        if (selected == "stable" && route.DisplayVersion.Contains("-beta.", StringComparison.Ordinal))
+            throw new LauncherError("当前通道仅接收正式版。");
+        OfferedVersion = route.DisplayVersion;
+        HostChannel = route.DefaultChannel;
+        return new(publisher, route.Offer);
     }
 
     internal Task GetLauncher(LauncherRelease release, Stream output, IProgress<int> progress, CancellationToken stop)
@@ -244,13 +272,24 @@ internal sealed partial class Feed
     {
         var publicKey = Convert.FromBase64String(proof.PublicKey);
         Invite.CheckPublisher(publicKey, pin);
-        var raw = Invite.Decode(proof.Signed.Payload);
+        var raw = VerifySignature(publicKey, proof.Signed);
+        return ParseRelease(raw, now, expectedOrigin);
+    }
+
+    private static byte[] VerifySignature(byte[] publicKey, Envelope signed)
+    {
+        var raw = Invite.Decode(signed.Payload);
         using var key = ECDsa.Create();
         key.ImportSubjectPublicKeyInfo(publicKey, out var n);
         if (n != publicKey.Length || key.ExportParameters(false).Curve.Oid.Value != ECCurve.NamedCurves.nistP256.Oid.Value ||
-            !key.VerifyData(raw, Invite.Decode(proof.Signed.Signature), HashAlgorithmName.SHA256,
+            !key.VerifyData(raw, Invite.Decode(signed.Signature), HashAlgorithmName.SHA256,
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
             throw new LauncherError("启动器更新签名校验失败。");
+        return raw;
+    }
+
+    private static LauncherRelease ParseRelease(byte[] raw, long? now, string? expectedOrigin)
+    {
         var r = JsonSerializer.Deserialize<LauncherRelease>(raw, Strict) ?? throw new InvalidDataException();
         if (r.Schema != 1 || r.Kind != "zhuguang-launcher-win-x64" || r.Origin != (expectedOrigin ?? Invite.TrustedOrigin) ||
             !Version.TryParse(r.Version, out var version) || version.Build < 0 || version.Revision != -1 ||

@@ -65,6 +65,13 @@ test('launch retry is explicit and a failed rollback has no retry-launch shortcu
   assert.match(screen({ phase: 'rolledBack' }).html, /已回滚档案/)
 })
 
+test('the idle dashboard offers the display version and keeps updates separate from game launch', () => {
+  const updated = screen({ availableVersion: '1.6.4-beta.1' })
+  assert.deepEqual(updated.click('更新至 1.6.4-beta.1'), [{ action: 'checkUpdate' }])
+  assert.deepEqual(updated.click('开始游戏'), [{ action: 'checkUpdate' }, { action: 'launch' }])
+  assert.doesNotMatch(screen({ phase: 'running', availableVersion: '1.6.4-beta.1' }).html, /更新至/)
+})
+
 test('rejected invitation state has no verification badge', () => {
   assert.match(screen({}).html, /个人设备已验证/)
   const denied = screen({ phase: 'error', deviceBound: false, needsInvite: true, retry: 'sync', message: '邀请无效或已撤销' })

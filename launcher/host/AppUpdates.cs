@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -10,6 +11,21 @@ namespace Zhuguang;
 internal sealed class AppUpdates(string root, string pin, Func<bool> running)
 {
     internal static readonly string VersionText = typeof(AppUpdates).Assembly.GetName().Version!.ToString(3);
+    internal static readonly string DisplayVersion = typeof(AppUpdates).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .FirstOrDefault(a => a.Key == "DisplayVersion")?.Value ?? VersionText;
+
+    // A final release follows all betas of the same triplet. The legacy transport version is checked separately.
+    internal static Version Order(string text)
+    {
+        var parts = text.Split("-beta.", StringSplitOptions.None);
+        if (parts.Length > 2 || !Version.TryParse(parts[0], out var v) || v.Build < 0 || v.Revision != -1 ||
+            v.ToString(3) != parts[0] || v.Major > 65534 || v.Minor > 65534 || v.Build > 65534)
+            throw new InvalidDataException();
+        var suffix = 65535;
+        if (parts.Length == 2 && (!int.TryParse(parts[1], out suffix) || suffix is < 1 or > 65534 ||
+            parts[1] != suffix.ToString(System.Globalization.CultureInfo.InvariantCulture))) throw new InvalidDataException();
+        return new Version(v.Major, v.Minor, v.Build, suffix);
+    }
     internal static string PinnedKey => SiteBinding.Current.Pin;
     internal sealed record Package(Guid Id, LauncherRelease Release);
     private sealed record Selection(Guid? Current = null, Guid? Previous = null, string? Rejected = null);
@@ -68,18 +84,32 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
         if (running()) throw new LauncherError("游戏正在运行，请退出游戏后再更新启动器。");
     }
 
-    internal async Task<string> Check(Feed client, bool manual, IProgress<int> progress, CancellationToken stop)
+    // A notification must meet the same publisher, version and rollback checks as a download.
+    private async Task<(ReleaseProof Proof, LauncherRelease? Release)> InspectOffer(Feed client, bool manual, CancellationToken stop)
     {
         CheckIdle();
         var proof = await client.Offer(stop).ConfigureAwait(false);
         var release = Feed.VerifyRelease(proof, pin, Now);
-        if (Version.Parse(release.Version) <= Version.Parse(VersionText)) return "启动器已是最新版本。";
+        if (Order(client.OfferedVersion ?? release.Version) <= Order(DisplayVersion) ||
+            Version.Parse(release.Version) <= Version.Parse(VersionText)) return (proof, null);
         var selection = Current();
         if (!manual && release.Sha256 == selection.Rejected)
             throw new LauncherError("此版本上次未正常启动，已保留原版。可在设置中重试。");
         if (selection.Current is Guid current &&
             Version.Parse(Describe(current).Release.Version) >= Version.Parse(release.Version))
             throw new LauncherError("已有相同或更高版本，请重新打开启动器。");
+        return (proof, release);
+    }
+
+    internal async Task<LauncherRelease?> Available(Feed client, CancellationToken stop)
+        => (await InspectOffer(client, false, stop).ConfigureAwait(false)).Release;
+
+    internal async Task<string> Check(Feed client, bool manual, IProgress<int> progress, CancellationToken stop, LauncherRelease? expected = null)
+    {
+        var (proof, release) = await InspectOffer(client, manual, stop).ConfigureAwait(false);
+        if (release == null) return "启动器已是最新版本。";
+        if (expected != null && (release.Version != expected.Version || release.Sha256 != expected.Sha256))
+            throw new LauncherError("房主发布的版本已变化，请重新检查更新。");
         CheckIdle();
         stop.ThrowIfCancellationRequested();
         Plain(root, true);
@@ -104,20 +134,20 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
             }
             stop.ThrowIfCancellationRequested();
             CheckIdle();
-            await Task.Run(() => PrepareExecutable(dir, release, pin, true), stop).ConfigureAwait(false);
+            await Task.Run(() => PrepareExecutable(dir, release, pin, true, client.OfferedVersion), stop).ConfigureAwait(false);
             Feed.VerifyRelease(proof, pin, Now);
             CheckIdle();
             stop.ThrowIfCancellationRequested();
             Manual = manual;
             Pending = package;
-            return "已验证启动器 " + release.Version + "，正在重新打开…";
+            return "已验证启动器 " + (client.OfferedVersion ?? release.Version) + "，正在重新打开…";
         }
         catch { Discard(package.Id); throw; }
     }
 
     // Only ever materialize the one expected binary. ZIP paths and server
     // metadata never become a file name, a command line or a working directory.
-    private static void PrepareExecutable(string dir, LauncherRelease release, string expectedPin, bool extract)
+    private static void PrepareExecutable(string dir, LauncherRelease release, string expectedPin, bool extract, string? display = null)
     {
         var zip = Path.Join(dir, "launcher.zip");
         var exe = Path.Join(dir, "Zhuguang.exe");
@@ -164,7 +194,8 @@ internal sealed class AppUpdates(string root, string pin, Func<bool> running)
             throw new InvalidDataException();
         var info = FileVersionInfo.GetVersionInfo(exe);
         if (info.ProductName != "逐光启动器" || info.OriginalFilename != "Zhuguang.dll" ||
-            info.ProductVersion?.Split('+')[0] != release.Version)
+            info.ProductVersion?.Split('+')[0] != release.Version ||
+            (display != null && display != release.Version && info.ProductVersion != release.Version + "+" + display))
             throw new LauncherError("安装包内的启动器版本不一致。");
     }
 

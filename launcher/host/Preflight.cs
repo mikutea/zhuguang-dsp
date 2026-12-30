@@ -7,7 +7,7 @@ namespace Zhuguang;
 internal sealed record CheckRow(string Title, string Status, string Hint, string Level = "notice");
 internal sealed record JoinReport(string Server, CheckRow[] Rows)
 {
-    public string Summary => "逐光入服检查 · " + AppUpdates.VersionText + Environment.NewLine
+    public string Summary => "逐光入服检查 · " + AppUpdates.DisplayVersion + Environment.NewLine
         + string.Join(Environment.NewLine, Rows.Select(r => r.Title + " · " + r.Status));
     internal bool Rejected { get; init; }
     internal bool DeviceMatches { get; init; }

@@ -4,15 +4,25 @@ import { z } from 'zod'
 import { unzip } from '../addons/archive.js'
 import { atomic, folder, parseJSON, read, safe, sha, stat } from '../addons/files.js'
 import { version } from '../../shared/contracts.js'
-import { compareVersions, maxEnvelope, maxZip, stableVersion, verifyAsset, verifyStable } from './stable.js'
+import {
+  compareVersions,
+  displayVersion,
+  maxEnvelope,
+  maxZip,
+  stableVersion,
+  verifyAsset,
+  verifyStable
+} from './stable.js'
 
 const slot = z.strictObject({ version: stableVersion, digest: z.string().regex(/^[0-9a-f]{64}$/) })
-const selection = z.strictObject({
-  base: stableVersion,
-  active: slot.nullable(),
-  previous: slot.nullable(),
-  failed: stableVersion.nullable()
-})
+const selection = z
+  .strictObject({
+    base: displayVersion,
+    active: slot.nullable(),
+    previous: slot.nullable(),
+    failed: displayVersion.nullable()
+  })
+  .refine(({ base, failed }) => failed === null || failed === base || stableVersion.safeParse(failed).success)
 export type Slot = z.infer<typeof slot>
 export type Selection = z.infer<typeof selection>
 export function toVersion(ref: Slot | null) {

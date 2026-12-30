@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, generateKeyPairSync, randomBytes, randomUUID, verify } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify } from 'node:crypto'
 import {
   link,
   mkdir,
@@ -20,13 +20,16 @@ import { hashPassword } from './auth.js'
 import { demoConfig, Problem } from './config.js'
 import { Control } from './control.js'
 import { Distribution } from './distribution.js'
-import type { CreatedInvite } from '../shared/launcher.js'
+import type { CreatedInvite, LauncherChannel } from '../shared/launcher.js'
+import { publicLauncherPath } from '../shared/portal.js'
 
 const host = 'launcher.example.org'
 const origin = 'https://' + host
 const root = '/api/launcher'
 const createUrl = root + '/invites'
 const downloadUrl = root + '/download'
+const channelUrl = root + '/channel'
+const selectBeta = { channel: 'beta', expected: 'stable', confirmed: true }
 const manifest = '/api/player/manifest'
 const packages = '/api/player/packages/'
 const update = '/api/player/launcher'
@@ -125,7 +128,7 @@ async function fixture(t: TestContext, demo = false) {
         url,
         headers: { ...bearer(secret), host: headers.host }
       })
-    return { app, admin, view, post, issue, revoke, get, config }
+    return { app, admin, view, post, issue, revoke, get, config, control }
   }
   return { ...(await open()), dir, file, open, status, launcher, read, pack }
 }
@@ -134,6 +137,9 @@ test('demo leaves existing client downloads available without creating invitatio
   const f = await fixture(t, true)
   const view = (await f.view()).json().data
   assert.equal(view.release, null)
+  assert.ok(!('channels' in view))
+  const change = await f.app.inject({ method: 'POST', url: channelUrl, headers: f.admin, payload: selectBeta })
+  assert.equal(change.statusCode, 403)
   assert.match(view.issue, /演示环境/)
   assert.deepEqual(view.invites, [])
   assert.equal((await f.view(downloadUrl)).statusCode, 403)
@@ -147,6 +153,127 @@ test('demo leaves existing client downloads available without creating invitatio
   assert.equal((await f.view('/api/addons')).statusCode, 200)
   for (const fn of [f.status, f.launcher, f.read, f.pack]) assert.equal(fn.mock.callCount(), 0)
   await assert.rejects(stat(f.dir), { code: 'ENOENT' })
+})
+
+async function publishLauncher(dataDir: string) {
+  const dir = join(dataDir, 'launcher-release')
+  await mkdir(dir, { mode: 0o700 })
+  const { version, size, sha256 } = release
+  await writeFile(join(dir, 'signing.key'), keys.privateKey.export({ type: 'pkcs8', format: 'der' }))
+  await writeFile(join(dir, 'launcher.zip'), zip)
+  await writeFile(join(dir, 'release.json'), JSON.stringify({ version, size, sha256, catalog: hash }))
+  return dir
+}
+
+test('only the console can confirm an available site channel against its previous default', async t => {
+  const f = await fixture(t)
+  const { app, admin } = f
+  const { secret } = await f.issue('通道测试')
+  const dir = await publishLauncher(f.config.dataDir)
+  const state = { defaultChannel: 'stable', stable: release.version, beta: null }
+  const channels = t.mock.method(Distribution.prototype, 'channels')
+  const write = t.mock.method(Distribution.prototype, 'setDefaultChannel')
+  const changes: unknown[][] = []
+  f.control.updates.on('changed', (...args) => changes.push(args))
+  f.control.updates.once('changed', () => {
+    throw new Error('fixture stream unavailable')
+  })
+  const change = (payload: object, headers: Record<string, string> = admin, url = channelUrl) =>
+    app.inject({ method: 'POST', url, headers, payload })
+  const read = await f.view()
+  assert.deepEqual(read.json().data.channels, state)
+  assert.ok(!read.body.includes(secret))
+  assert.match(String(read.headers['cache-control']), /no-store/)
+  assert.equal((await change(selectBeta, owner)).statusCode, 401)
+  assert.equal((await change(selectBeta, { ...owner, ...bearer(secret) })).statusCode, 401)
+  for (const bad of [{ 'x-csrf': '' }, { 'x-dyson': '' }, { origin: 'https://other.example.org' }])
+    assert.equal((await change(selectBeta, { ...admin, ...bad })).statusCode, 403)
+  for (const url of [channelUrl + '?channel=stable', channelUrl + '/', root + '/%63hannel'])
+    assert.ok((await change(selectBeta, admin, url)).statusCode >= 400)
+  for (const payload of [
+    { channel: 'beta', confirmed: true },
+    { channel: 'beta', expected: 'stable' },
+    { ...selectBeta, confirmed: false },
+    { ...selectBeta, confirmed: 'true' },
+    { ...selectBeta, channel: 'nightly' },
+    { ...selectBeta, expected: 'beta' },
+    { ...selectBeta, expected: 'nightly' },
+    { ...selectBeta, secret }
+  ]) {
+    const result = await change(payload)
+    assert.equal(result.statusCode, 400)
+    assert.ok(!result.body.includes(secret))
+  }
+  assert.equal(write.mock.callCount(), 0)
+  assert.equal((await change(selectBeta)).statusCode, 409)
+  assert.deepEqual(changes, [])
+  const beta = '1.2.4-beta.1'
+  const payload = Buffer.from(JSON.stringify({
+    kind: 'zhuguang-local-program-v1',
+    origin,
+    version: '1.2.4',
+    displayVersion: beta,
+    size: content.length,
+    sha256: hash
+  }))
+  const signature = sign('sha256', payload, { key: keys.privateKey, dsaEncoding: 'ieee-p1363' })
+  await writeFile(join(dir, 'program-' + hash + '.zip'), content)
+  await writeFile(join(dir, 'beta-program.json'), JSON.stringify({
+    payload: payload.toString('base64url'), signature: signature.toString('base64url')
+  }))
+  assert.deepEqual((await f.view()).json().data.channels, { ...state, beta })
+  const result = await change(selectBeta)
+  assert.equal(result.statusCode, 200)
+  assert.deepEqual(result.json(), { data: { defaultChannel: 'beta' } })
+  assert.deepEqual((await f.view()).json().data.channels, { ...state, defaultChannel: 'beta', beta })
+  const publicInfo = async () => (await app.inject({ url: publicLauncherPath, headers: { host } })).json().data
+  assert.deepEqual(await publicInfo(), { version: beta, size: content.length, sha256: hash })
+  assert.equal((await change(selectBeta)).statusCode, 409)
+  assert.deepEqual(changes, [[]])
+  assert.equal((await change({ channel: 'stable', expected: 'beta', confirmed: true })).statusCode, 200)
+  assert.deepEqual((await f.view()).json().data.channels, { ...state, beta })
+  assert.deepEqual(await publicInfo(), { version: release.version, size: zip.length, sha256: release.sha256 })
+  assert.deepEqual(changes, [[], []])
+  channels.mock.mockImplementationOnce(async () => { throw new Error(secret) })
+  const degraded = await f.view()
+  assert.ok(!degraded.body.includes(secret))
+  assert.ok(!('channels' in degraded.json().data))
+  assert.equal(degraded.json().data.invites.length, 1)
+  assert.match(degraded.json().data.issue, /更新通道/)
+})
+
+test('logout during a channel read or before committing a switch invalidates the console request', async t => {
+  const f = await fixture(t)
+  const entered = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  let count = 0
+  let committed = false
+  async function waitForLogout() {
+    if (++count === 2) entered.resolve()
+    await resume.promise
+  }
+  t.mock.method(Distribution.prototype, 'channels', async () => {
+    await waitForLogout()
+    return { defaultChannel: 'stable' as const, stable: release.version, beta: '1.2.4-beta.1' }
+  })
+  t.mock.method(Distribution.prototype, 'setDefaultChannel',
+    async (_next: LauncherChannel, _expected: LauncherChannel, guard: () => void) => {
+      await waitForLogout()
+      guard()
+      committed = true
+    })
+  const pending = Promise.all([
+    f.view(),
+    f.app.inject({ method: 'POST', url: channelUrl, headers: f.admin, payload: selectBeta })
+  ])
+  await entered.promise
+  try {
+    assert.equal((await f.app.inject({ method: 'DELETE', url: '/api/session', headers: f.admin })).statusCode, 200)
+  } finally {
+    resume.resolve()
+  }
+  assert.deepEqual((await pending).map(result => result.statusCode), [401, 401])
+  assert.equal(committed, false)
 })
 
 test('logging out during release verification cancels in-flight admin downloads and issuance', async t => {
@@ -346,6 +473,9 @@ test('a release that expects an absent device broker blocks issuance but not lau
   assert.equal(denied.json().error.code,'ENTRY_MISMATCH')
   const info = (await f.view()).json().data
   assert.equal(info.release,null)
+  assert.ok(!('channels' in info))
+  const change = await f.app.inject({ method: 'POST', url: channelUrl, headers: f.admin, payload: selectBeta })
+  assert.equal(change.statusCode, 503)
   assert.match(info.issue,/个人验证组件/)
   assert.deepEqual(info.invites,[])
   assert.equal((await f.view(downloadUrl)).statusCode,200)
@@ -354,13 +484,9 @@ test('a release that expects an absent device broker blocks issuance but not lau
 test('launcher feed signs only the current Windows release and respects revocation during download', async t => {
   const f = await fixture(t)
   const { secret, invite } = await f.issue('逐光')
-  const dir = join(f.config.dataDir, 'launcher-release')
-  await mkdir(dir, { mode: 0o700 })
-  const { version, size, sha256 } = release
-  await writeFile(join(dir, 'signing.key'), keys.privateKey.export({ type: 'pkcs8', format: 'der' }))
-  await writeFile(join(dir, 'launcher.zip'), zip)
   // The launcher endpoint must work without any available catalog or mod packages.
-  await writeFile(join(dir, 'release.json'), JSON.stringify({ version, size, sha256, catalog: hash }))
+  await publishLauncher(f.config.dataDir)
+  const { version, size, sha256 } = release
   const before = Math.floor(Date.now() / 1000)
   const response = await f.get(secret, update)
   assert.equal(response.statusCode, 200)

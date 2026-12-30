@@ -106,6 +106,30 @@ function BootstrapFiles() {
   )
 }
 
+export function UpdateChoice({ state, send }: { state: LauncherState; send: Send }) {
+  const dialog = useSheet()
+  const cancel = () => send({ action: 'cancel' })
+  return (
+    <dialog ref={dialog} className="sheet bootstrap-consent" aria-labelledby="update-title" aria-describedby="update-help"
+      onCancel={event => { event.preventDefault(); cancel() }}>
+      <div className="sheet-inner">
+        <header>
+          <h2 id="update-title">发现新版逐光</h2>
+          <button type="button" className="icon-button" aria-label="取消启动" onClick={cancel}><X aria-hidden /></button>
+        </header>
+        <div className="sheet-body bootstrap-details" id="update-help">
+          <p>当前版本 {state.version}，可更新至 <strong>{state.availableVersion}</strong>。</p>
+          <p>更新后逐光会重新打开，届时再点「开始游戏」。这次跳过会继续检查模组并启动游戏。</p>
+        </div>
+        <footer>
+          <button className="button" onClick={() => send({ action: 'skipUpdate' })}>这次跳过</button>
+          <button className="button" onClick={() => send({ action: 'acceptUpdate' })}><RefreshCw aria-hidden />立即更新</button>
+        </footer>
+      </div>
+    </dialog>
+  )
+}
+
 export function NicknameDialog({ state, send }: { state: LauncherState; send: Send }) {
   const dialog = useSheet()
   const [value, setValue] = useState(state.nickname ?? '')
@@ -297,12 +321,29 @@ export function Panel({
                       onChange={event => send({ action: 'updatePreference', autoUpdate: event.target.checked })} />
                     自动更新启动器
                   </label>
-                  <p>当前版本 {state.version}，每次打开时检查。</p>
+                  <p>当前版本 {state.version}。{state.autoUpdate === false ? '已关闭自动更新，可手动检查。' : '打开逐光时自动更新，退出游戏后若有新版，下次启动游戏前会询问。'}</p>
                 </div>
                 <button className="button" disabled={!available}
                   onClick={() => { if (send({ action: 'checkUpdate' })) close(false) }}>
                   <RefreshCw aria-hidden />检查更新
                 </button>
+              </div>
+              <div className="settings-row">
+                <div>
+                  <h3><label htmlFor="update-channel">启动器更新通道</label></h3>
+                  <p>{state.updateChannel === 'stable' ? '保留已安装的版本，等更新的正式版发布再升级。' :
+                    '只影响逐光更新，联机模组始终按服务器要求同步。'}</p>
+                </div>
+                <select id="update-channel" value={state.updateChannel ?? 'follow'} disabled={busy}
+                  onChange={event => {
+                    const updateChannel = event.target.value
+                    if (updateChannel === 'follow' || updateChannel === 'stable' || updateChannel === 'beta')
+                      send({ action: 'updateChannel', updateChannel })
+                  }}>
+                  <option value="follow">跟随服主{state.hostChannel === 'beta' ? '（Beta）' : state.hostChannel === 'stable' ? '（正式版）' : ''}</option>
+                  <option value="stable">正式版</option>
+                  <option value="beta">Beta</option>
+                </select>
               </div>
               <div className="settings-row">
                 <div>

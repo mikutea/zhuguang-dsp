@@ -7,6 +7,7 @@ export type Phase =
   | 'syncing'
   | 'consent'
   | 'nickname'
+  | 'updateChoice'
   | 'ready'
   | 'countdown'
   | 'launching'
@@ -34,6 +35,9 @@ export type LauncherState = {
   nickname?: string
   launchAfterNickname?: boolean
   nicknameError?: string
+  availableVersion?: string
+  updateChannel?: 'follow' | 'stable' | 'beta'
+  hostChannel?: 'stable' | 'beta' | ''
   autoLaunch: boolean
   autoUpdate: boolean
   hasProfile: boolean
@@ -50,11 +54,13 @@ export type LauncherState = {
 
 export type Command =
   | { action: 'editNickname' }
+  | { action: 'acceptUpdate' | 'skipUpdate' }
   | { action: 'saveNickname'; nickname: string }
   | { action: 'preflight' | 'closePreflight' }
   | { action: 'ready' | 'rescan' | 'browse' | 'sync' | 'launch' | 'installLaunch' | 'cancel' | 'removeBootstrap' | 'rollback' | 'openFolder' | 'checkUpdate' | 'forget' | 'pause' | 'resume' }
   | { action: 'setup'; invite: string; autoLaunch: boolean; importProfile: boolean }
   | { action: 'updatePreference'; autoUpdate: boolean }
+  | { action: 'updateChannel'; updateChannel: 'follow' | 'stable' | 'beta' }
   | { action: 'settings'; autoLaunch: boolean }
 
 export type Send = (message: Command) => boolean
@@ -77,7 +83,7 @@ export function useLauncher() {
     try {
       const host = webview()
       if (!host) throw new Error()
-      const exclusive = ['setup', 'sync', 'launch', 'installLaunch', 'editNickname', 'saveNickname', 'removeBootstrap', 'rollback', 'forget', 'cancel', 'checkUpdate', 'preflight', 'closePreflight'].includes(message.action)
+      const exclusive = ['setup', 'sync', 'launch', 'installLaunch', 'editNickname', 'saveNickname', 'acceptUpdate', 'skipUpdate', 'removeBootstrap', 'rollback', 'forget', 'cancel', 'checkUpdate', 'preflight', 'closePreflight'].includes(message.action)
       if (exclusive && pending.current) return false
       if (exclusive) pending.current = true
       host.postMessage(message)

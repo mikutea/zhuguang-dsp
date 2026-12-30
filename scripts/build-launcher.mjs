@@ -12,7 +12,7 @@ const repo = resolve(import.meta.dirname, '..')
 const MiB = 1024 ** 2
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const usage = [
-  'node --import tsx scripts/build-launcher.mjs generic --version <x.y.z> --bepinex <zip> --out <new-dir> [--offline]',
+  'node --import tsx scripts/build-launcher.mjs generic --version <x.y.z[-beta.N]> [--protocol-version <x.y.z>] --bepinex <zip> --out <new-dir> [--offline]',
   'node scripts/build-launcher.mjs keygen <private-dir>/signing.key',
   'node scripts/build-launcher.mjs fingerprint <private-dir>/signing.key',
   'node scripts/build-launcher.mjs public-key <private-dir>/signing.key',
@@ -166,17 +166,19 @@ async function publish(inputs, options, dist, zip) {
     '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
     '-p:EnableCompressionInSingleFile=true', '-p:IncludeSourceRevisionInInformationalVersion=false',
     '-p:DebugType=none', '-p:DebugSymbols=false',
-    '-p:Version=' + options.version, '-p:TrustedOrigin=' + (inputs?.origin ?? ''), '-p:UpdateKeySHA256=' + (options.pin ?? ''),
+    '-p:Version=' + options.version, '-p:ProtocolVersion=' + (options['protocol-version'] ?? ''),
+    '-p:TrustedOrigin=' + (inputs?.origin ?? ''), '-p:UpdateKeySHA256=' + (options.pin ?? ''),
     '-p:LauncherDist=' + dist, '--artifacts-path', join(dist, 'artifacts'), '-o', output, ...extra])
   const exe = join(output, 'Zhuguang.exe')
-  inspectExe(exe, options.version)
+  const wireVersion = options['protocol-version'] ?? options.version
+  inspectExe(exe, wireVersion)
   const info = await lstat(exe)
   requireThat(info.isFile() && info.size > 0 && info.size <= 256 * MiB, '单文件程序超过启动器更新限制。')
   const image = await readFile(exe)
   const files = { 'Zhuguang.exe': image, ...await notices(dist) }
   if (!inputs) {
     const { siteTemplate } = await import('../server/siteArchive.ts')
-    files['site-template.json'] = siteTemplate(image, options.version)
+    files['site-template.json'] = siteTemplate(image, wireVersion)
   }
   return zip(files)
 }
@@ -184,17 +186,19 @@ async function publish(inputs, options, dist, zip) {
 async function build(command, args, scratch) {
   const string = { type: 'string' }
   const publishOptions = { version: string, bepinex: string, offline: { type: 'boolean' } }
-  const { read, stat, parseJSON, version: releaseVersion } = await import('../server/addons/files.ts')
+  const { read, stat, parseJSON } = await import('../server/addons/files.ts')
   const { zip, unzip } = await import('../server/addons/archive.ts')
   if (command === 'generic') {
-    const { values } = parseArgs({ args, options: { out: string, ...publishOptions } })
-    requireThat(values.out && values.bepinex && releaseVersion.safeParse(values.version).success &&
-      values.version.split('.').every(n => Number(n) <= 65534), usage)
+    const { values } = parseArgs({ args, options: { out: string, 'protocol-version': string, ...publishOptions } })
+    const { displayVersion, stableVersion, compareVersions } = await import('../server/upgrades/stable.ts')
+    const wireVersion = values['protocol-version'] ?? values.version
+    requireThat(values.out && values.bepinex && displayVersion.safeParse(values.version).success &&
+      stableVersion.safeParse(wireVersion).success && compareVersions(wireVersion, values.version) >= 0, usage)
     const out = await privateDestination(values.out)
     requireThat(!await stat(out), '输出目录已存在，请使用新目录。')
     const { inspectSiteArchive } = await import('../server/siteArchive.ts')
     const archive = await publish(null, values, join(scratch, 'dist'), zip)
-    await inspectSiteArchive(archive, values.version)
+    await inspectSiteArchive(archive, wireVersion)
     const name = 'Zhuguang-Site-' + values.version + '-win-x64.zip'
     await mkdir(out, { mode: 0o700 })
     await writeFile(join(out, name), archive, { flag: 'wx', mode: 0o600 })

@@ -2,7 +2,8 @@ using System.Collections.Concurrent;
 
 namespace Zhuguang;
 
-internal sealed record Command(string Action, string? Invite = null, bool AutoLaunch = false, bool ImportProfile = false, bool AutoUpdate = true, string? Nickname = null);
+internal sealed record Command(string Action, string? Invite = null, bool AutoLaunch = false, bool ImportProfile = false,
+    bool AutoUpdate = true, string? Nickname = null, string? UpdateChannel = null);
 internal sealed record Item(string Id, string Version, bool Changed);
 internal sealed record View
 {
@@ -31,7 +32,10 @@ internal sealed record View
     public string Game { get; init; } = "";
     public Item[] Mods { get; init; } = [];
     public bool AutoUpdate { get; init; } = true;
-    public string Version => AppUpdates.VersionText;
+    public string AvailableVersion { get; init; } = "";
+    public string UpdateChannel { get; init; } = "follow";
+    public string HostChannel { get; init; } = "";
+    public string Version => AppUpdates.DisplayVersion;
 }
 
 internal sealed class Coordinator(string root, string? profile, HttpClient http, IGame game, Action<View> publish)
@@ -55,6 +59,11 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
     private bool initialized, paused, rollbackConfirmed;
     private string? source = profile;
     private string? editingProfile;
+    private sealed record ProbeResult(LauncherRelease? Release, string? Host, string? Label);
+    private readonly object probeGate = new();
+    private Task<ProbeResult>? probe;
+    private LauncherRelease? offered;
+    private string offeredVersion = "", hostChannel = "";
     internal AppUpdates? Updates { get; set; }
     internal View State { get; private set; } = new();
     internal bool Busy => operation != null;
@@ -62,12 +71,15 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
     internal void Cancel() => operation?.Cancel();
     private void Show(View next)
     {
-        State = next;
-        publish(next);
+        State = next with { UpdateChannel = prefs?.UpdateChannel ?? "follow", HostChannel = hostChannel };
+        publish(State);
     }
     private void Remember(Preferences? next)
     {
         store.Save(next);
+        if (next?.Invitation != prefs?.Invitation) hostChannel = "";
+        if (next?.Invitation != prefs?.Invitation || next?.AutoUpdate != prefs?.AutoUpdate ||
+            next?.UpdateChannel != prefs?.UpdateChannel) ClearOffer();
         prefs = next;
     }
     private void Setup(string? chosen, string message = "")
@@ -117,25 +129,106 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
         else Show(first);
     }
 
-    private async Task CheckUpdate(View resume, bool manual)
+    private void ClearOffer()
+    {
+        lock (probeGate)
+        {
+            probe = null;
+            offered = null;
+            offeredVersion = "";
+        }
+    }
+
+    // Only look up signed metadata. A launch while the exit check is in flight joins the same request.
+    private async Task<LauncherRelease?> ProbeUpdate()
+    {
+        if (prefs is not { AutoUpdate: true } current || Updates is not { } updates || game.Running()) return null;
+        Task<ProbeResult> attempt;
+        lock (probeGate)
+        {
+            if (offered != null && offered.ExpiresAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds()) return offered;
+            attempt = probe ??= ReadOffer();
+        }
+        var result = await attempt;
+        lock (probeGate)
+        {
+            if (probe == attempt)
+            {
+                offered = result.Release;
+                hostChannel = result.Host ?? hostChannel;
+                offeredVersion = result.Label ?? offered?.Version ?? "";
+                probe = null;
+            }
+            return offered;
+        }
+
+        async Task<ProbeResult> ReadOffer()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try
+            {
+                var client = new Feed(Invite.Parse(current.Invitation), http, current.UpdateChannel);
+                var release = await updates.Available(client, timeout.Token);
+                return new(release, client.HostChannel ?? "stable", client.OfferedVersion);
+            }
+            // The normal mod and device checks still run even if launcher updates are unavailable.
+            catch (Exception ex) when (ex is LauncherError or OperationCanceledException or HttpRequestException
+                or IOException or InvalidDataException or UnauthorizedAccessException or FormatException
+                or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException) { return new(null, null, null); }
+        }
+    }
+
+    private async Task Launch(Preferences current)
+    {
+        if (current.AutoUpdate && Updates != null && State.Phase != "countdown")
+        {
+            using var active = new CancellationTokenSource();
+            operation = active;
+            try
+            {
+                var offer = ProbeUpdate();
+                if (!offer.IsCompleted)
+                    Show(State with { Phase = "checking", Completed = 0, Total = 0, Message = "正在检查启动器版本…" });
+                var release = await offer;
+                if (active.IsCancellationRequested)
+                {
+                    Show(State with { Phase = "ready", Message = "本次启动已取消。" });
+                    return;
+                }
+                if (game.Running()) throw new LauncherError("游戏已在运行，请先正常退出。");
+                if (release != null)
+                {
+                    Show(State with { Phase = "updateChoice", AvailableVersion = offeredVersion, Seconds = 0,
+                        Message = "有新版启动器可用。" });
+                    return;
+                }
+            }
+            finally { operation = null; }
+        }
+        await Synchronize(current, true, null);
+    }
+
+    private async Task CheckUpdate(View resume, bool manual, LauncherRelease? expected = null)
     {
         var updates = Updates;
         if (prefs == null || updates == null || game.Running()) { Show(resume); return; }
         using var active = new CancellationTokenSource();
         operation = active;
         paused = false;
-        var idle = resume with { Phase = rollbackConfirmed ? "rolledBack" : "ready", Seconds = 0, Completed = 0, Total = 0 };
+        ClearOffer();
+        var idle = resume with { Phase = rollbackConfirmed ? "rolledBack" : "ready", Seconds = 0, Completed = 0, Total = 0, AvailableVersion = "" };
         try
         {
             Show(idle with { Phase = "updating", Message = "正在检查启动器版本…" });
-            var client = new Feed(Invite.Parse(prefs.Invitation), http);
+            var client = new Feed(Invite.Parse(prefs.Invitation), http, prefs.UpdateChannel);
             var progress = new UiProgress<int>(pct =>
             {
                 if (operation == active && updates.Pending == null)
                     Show(State with { Completed = pct, Total = 100,
                         Message = pct == 100 ? "正在校验安装包…" : "正在下载启动器，完成后将自动重新打开。" });
             });
-            var result = await updates.Check(client, manual, progress, active.Token);
+            var result = await updates.Check(client, manual, progress, active.Token, expected);
+            hostChannel = client.HostChannel ?? "stable";
             if (updates.Pending != null)
                 Show(State with { Message = result, Completed = 100, Total = 100 });
             else if (active.IsCancellationRequested) Show(idle with { Message = "已跳过本次更新。" });
@@ -198,7 +291,16 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             else Show(State with { Seconds = State.Seconds - 1 });
         }
         else if (State.Phase == "running" && !game.Running())
-            Show(State with { Phase = "ready", Nickname = CurrentName(ActiveFolder()), Installation = game.Inspect(), Message = "游戏已退出，可以重新同步。" });
+        {
+            ClearOffer();
+            var exited = State with { Phase = "ready", Nickname = CurrentName(ActiveFolder()), Installation = game.Inspect(),
+                AvailableVersion = "", Message = "游戏已退出，可以重新同步。" };
+            Show(exited);
+            exited = State;
+            var available = await ProbeUpdate();
+            if (ReferenceEquals(State, exited) && !Busy && !game.Running())
+                Show(available == null ? exited : exited with { AvailableVersion = offeredVersion, Message = "发现新版启动器，可在下次启动游戏前更新。" });
+        }
     }
 
     // Nebula is the single source of truth. Never put a name in the invitation or the launcher settings.
@@ -260,6 +362,22 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 return;
             }
             if (State.Inspecting || (State.Preflight != null && action.Action != "preflight")) { Show(State); return; }
+            if (!Busy && State.Phase == "updateChoice" && prefs != null && offered != null)
+            {
+                if (action.Action == "cancel")
+                    Show(State with { Phase = rollbackConfirmed ? "rolledBack" : "ready", Message = "本次启动已取消。" });
+                else if (action.Action == "acceptUpdate")
+                    await CheckUpdate(State, true, offered);
+                else if (action.Action == "skipUpdate")
+                {
+                    if (game.Running()) throw new LauncherError("游戏已在运行，请先正常退出。");
+                    ClearOffer();
+                    await Synchronize(prefs, true, null);
+                }
+                else Show(State);
+                return;
+            }
+            if (action.Action is "acceptUpdate" or "skipUpdate") { Show(State); return; }
             if (!Busy && State.Phase == "nickname" && prefs != null)
             {
                 await HandleName(action, prefs);
@@ -310,10 +428,18 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             {
                 Setup(chosen ?? source); return;
             }
+            if (action.Action == "updateChannel" && prefs != null)
+            {
+                if (action.UpdateChannel is not ("follow" or "stable" or "beta")) { Show(State); return; }
+                Remember(prefs with { UpdateChannel = action.UpdateChannel });
+                ClearOffer();
+                Show(State with { AvailableVersion = "", Message = "已保存更新通道。联机模组仍按所选服务器同步。" });
+                return;
+            }
             if (action.Action == "updatePreference" && prefs != null)
             {
                 Remember(prefs with { AutoUpdate = action.AutoUpdate });
-                Show(State with { AutoUpdate = action.AutoUpdate });
+                Show(State with { AutoUpdate = action.AutoUpdate, AvailableVersion = action.AutoUpdate ? State.AvailableVersion : "" });
                 return;
             }
             if (action.Action == "checkUpdate" && prefs != null && !game.Running())
@@ -395,8 +521,8 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
                 await Synchronize(new Preferences(action.Invite?.Trim() ?? "", action.AutoLaunch), action.AutoLaunch,
                     action.ImportProfile ? source : null);
             }
-            else if (action.Action is "launch" or "sync" && prefs != null)
-                await Synchronize(prefs, action.Action == "launch", null);
+            else if (action.Action == "launch" && prefs != null) await Launch(prefs);
+            else if (action.Action == "sync" && prefs != null) await Synchronize(prefs, false, null);
             else Show(State);
         }
         catch (Exception error)
@@ -412,7 +538,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             var retry = action.Action switch
             {
                 "sync" => "sync",
-                "launch" or "installLaunch" => "launch",
+                "launch" or "installLaunch" or "skipUpdate" => "launch",
                 "saveNickname" when State.LaunchAfterNickname => "launch",
                 "setup" when prefs != null => action.AutoLaunch ? "launch" : "sync",
                 _ => null
@@ -437,6 +563,7 @@ internal sealed class Coordinator(string root, string? profile, HttpClient http,
             Show(State with
             {
                 Phase = "checking",
+                AvailableVersion = "",
                 NicknameError = "",
                 LaunchAfterNickname = false,
                 Bound = true,
