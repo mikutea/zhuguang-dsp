@@ -7,13 +7,14 @@ import { generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
 import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { basename, dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { assetName, displayVersion, spki } from '../server/upgrades/stable.ts'
 import { version } from '../shared/contracts.ts'
 import { hashPassword } from '../server/auth.ts'
 import { genericSiteArchive } from '../server/fixtures/siteArchive.ts'
+import { bindSiteArchive } from '../server/siteArchive.ts'
 import { sha } from '../server/addons/files.ts'
 import { zip, unzip } from '../server/addons/archive.ts'
 
@@ -29,6 +30,22 @@ const author = key(),
 const publicPin = pair => pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64url')
 const here = name => join(home, name)
 const json = data => Buffer.from(JSON.stringify(data))
+function signed(payload, pair) {
+  const signature = sign('sha256', payload, { key: pair.privateKey, dsaEncoding: 'ieee-p1363' })
+  return json({ payload: payload.toString('base64url'), signature: signature.toString('base64url') })
+}
+function verified({ payload, signature }) {
+  const body = Buffer.from(payload, 'base64url')
+  assert(
+    verify(
+      'sha256',
+      body,
+      { key: owner.publicKey, dsaEncoding: 'ieee-p1363' },
+      Buffer.from(signature, 'base64url')
+    )
+  )
+  return JSON.parse(body)
+}
 const write = async (name, data) => {
   const dest = here(name)
   await mkdir(dirname(dest), { recursive: true })
@@ -72,6 +89,12 @@ const firstPatch = beta === undefined ? patch + 1 : patch
 const previousSite = beta === undefined ? version : [major, minor, Math.max(0, patch - 1)].join('.')
 const tag = offset => [major, minor, firstPatch + offset - 1].join('.')
 const program = 'data/launcher-release/'
+const activePointer = here(program + 'active-program.json')
+// The preview already has a higher numeric build than the public stable tag.
+const preview = tag(1) + '-beta.2'
+const previewBuild = tag(6)
+const stableBuild = tag(8)
+const automaticBuild = tag(9)
 const privateInput = {
   'private/config.json': json(config),
   'game/config.ini': randomBytes(36),
@@ -176,9 +199,9 @@ function bundle(v, broken = false) {
     'module.exports=require(' + JSON.stringify(fileURLToPath(import.meta.resolve('fastify'))) + ')'
   return files
 }
-async function prepare(v, broken = false) {
+async function prepare(v, { broken = false, buildVersion } = {}) {
   const host = await zip(bundle(v, broken))
-  const site = await genericSiteArchive(v)
+  const site = await genericSiteArchive(v, buildVersion)
   const describe = (kind, bytes) => ({ name: assetName(kind, v), sha256: sha(bytes), size: bytes.length })
   const payload = json({
     schema: 1,
@@ -191,8 +214,7 @@ async function prepare(v, broken = false) {
       lan: describe('lan', Buffer.from('lan'))
     }
   })
-  const signature = sign('sha256', payload, { key: author.privateKey, dsaEncoding: 'ieee-p1363' })
-  const proof = json({ payload: payload.toString('base64url'), signature: signature.toString('base64url') })
+  const proof = signed(payload, author)
   await write('feed/host', host)
   await write('feed/site', site)
   await write('feed/proof', proof)
@@ -317,14 +339,107 @@ async function unchanged() {
     )
   }
 }
+async function checkOffers(distribution, label, build, archive) {
+  const sha256 = sha(archive)
+  const size = archive.length
+  const publicRelease = await distribution.publicLauncher()
+  assert.deepEqual(publicRelease.info, { version: label, sha256, size })
+  assert.deepEqual(publicRelease.archive, archive)
+  const read = async channel => verified(JSON.parse(await distribution.launcherUpdate(undefined, channel)))
+  const legacy = await read()
+  assert.deepEqual(legacy, {
+    schema: 1,
+    kind: 'zhuguang-launcher-win-x64',
+    origin,
+    version: build,
+    sha256,
+    size,
+    issuedAt: legacy.issuedAt,
+    expiresAt: legacy.issuedAt + 300
+  })
+  for (const channel of ['follow', 'beta', 'stable']) {
+    const route = await read(channel)
+    assert.equal(route.kind, 'zhuguang-channel-v1')
+    assert.equal(route.channel, channel)
+    assert.equal(route.defaultChannel, 'beta')
+    const original = label === preview && channel === 'stable'
+    assert.equal(route.displayVersion, original ? previousSite : label)
+    const offer = verified(route.offer)
+    assert.equal(offer.version, original ? previousSite : build)
+    assert.equal(offer.sha256, original ? sha('initial') : sha256)
+  }
+}
+async function checkPublication(distribution, label, build, site) {
+  const pointer = await readFile(activePointer)
+  const info = verified(JSON.parse(pointer))
+  assert.equal(info.kind, 'zhuguang-local-program-v1')
+  assert.equal(info.origin, origin)
+  assert.equal(info.displayVersion, label)
+  assert.equal(info.version, build)
+  const bound = await readFile(here(program + 'program-' + info.sha256 + '.zip'))
+  assert.equal(sha(bound), info.sha256)
+  assert.equal(bound.length, info.size)
+  const files = await unzip(bound)
+  assert.deepEqual(JSON.parse(files.get('site.json')), {
+    schema: 1,
+    version: build,
+    origin,
+    publicKey: publicPin(owner)
+  })
+  const generic = await unzip(site)
+  assert.equal(sha(files.get('Zhuguang.exe')), sha(generic.get('Zhuguang.exe')))
+  assert.deepEqual(files.get('site-template.json'), generic.get('site-template.json'))
+  assert.deepEqual(await distribution.channels(), { defaultChannel: 'beta', stable: label, beta: null })
+  await checkOffers(distribution, label, build, bound)
+  return { pointer, bound }
+}
 try {
   await compileFixture()
+  const betaArchive = await bindSiteArchive(
+    await genericSiteArchive(preview, previewBuild),
+    { origin, publicKey: publicPin(owner) },
+    preview
+  )
+  privateInput[program + 'program-' + sha(betaArchive) + '.zip'] = betaArchive
+  privateInput[program + 'beta-program.json'] = signed(
+    json({
+      kind: 'zhuguang-local-program-v1',
+      origin,
+      version: previewBuild,
+      displayVersion: preview,
+      sha256: sha(betaArchive),
+      size: betaArchive.length
+    }),
+    owner
+  )
   for (const [name, data] of Object.entries(privateInput)) await write(name, data)
   await mkdir(here('bridge'))
   await roster(0)
   for (const [path, data] of Object.entries(bundle(version))) await write('base/' + path, data)
   await write('base/runtime/node.exe', 'presence marker only')
-  const first = await prepare(tag(1))
+  // Use the disposable controller's author pin. The HTTP update service separately
+  // rejects different assets for the same tag, before they reach publishProgram.
+  const { Distribution } = await import(pathToFileURL(here('base/dist/server/distribution.js')).href)
+  const distribution = new Distribution({ config })
+  assert.deepEqual(await distribution.channels(), {
+    defaultChannel: 'stable',
+    stable: previousSite,
+    beta: preview
+  })
+  for (const buildVersion of [previewBuild, tag(5)]) {
+    const rejected = await prepare(tag(1), { buildVersion })
+    await assert.rejects(distribution.publishProgram(rejected.proof, rejected.site, async () => () => {}), {
+      status: 409,
+      code: 'UPDATE',
+      message: /构建号/
+    })
+    await assert.rejects(readFile(activePointer), { code: 'ENOENT' })
+    await unchanged()
+  }
+  await distribution.setDefaultChannel('beta', 'stable', () => {})
+  privateInput[program + 'default-channel.json'] = await readFile(here(program + 'default-channel.json'))
+  await checkOffers(distribution, preview, previewBuild, betaArchive)
+  const first = await prepare(tag(1), { buildVersion: stableBuild })
   assert.equal((await launch(version)).policy.mode, 'manual')
   assert.equal((await api()).latest, null)
   const bad = Buffer.from(first.host)
@@ -344,26 +459,7 @@ try {
   await api('/api/refresh', {})
   await action('publish', tag(1))
   assert.equal((await done()).siteVersion, tag(1))
-  const proof = JSON.parse(await readFile(here(program + 'active-program.json')))
-  const body = Buffer.from(proof.payload, 'base64url')
-  assert(
-    verify(
-      'sha256',
-      body,
-      { key: owner.publicKey, dsaEncoding: 'ieee-p1363' },
-      Buffer.from(proof.signature, 'base64url')
-    )
-  )
-  const bound = await readFile(here(program + 'program-' + JSON.parse(body).sha256 + '.zip'))
-  assert.equal(sha(bound), JSON.parse(body).sha256)
-  const files = await unzip(bound)
-  assert.deepEqual(JSON.parse(files.get('site.json')), {
-    schema: 1,
-    version: tag(1),
-    origin,
-    publicKey: publicPin(owner)
-  })
-  assert.equal(sha(files.get('Zhuguang.exe')), sha((await unzip(first.site)).get('Zhuguang.exe')))
+  const published = await checkPublication(distribution, tag(1), stableBuild, first.site)
   await unchanged()
   console.log(
     'PASS admin HTTP, local mirror, bad hash, late player, independent site identity, unchanged operator files'
@@ -393,7 +489,7 @@ try {
     'PASS offline import, player joining between samples, new worker, reboot persistence and locked rollback'
   )
   await policy('manual')
-  const second = await prepare(tag(2), true)
+  const second = await prepare(tag(2), { broken: true })
   await api(endpoint + '/import', second.host, second.proof)
   await action('install', tag(2))
   await wait(async () => {
@@ -416,12 +512,33 @@ try {
   await done()
   await unchanged()
   console.log('PASS failed trial, automatic fallback, pin after fallback and old release replay rejection')
-  await prepare(tag(3))
+  await policy('manual')
+  for (const [next, buildVersion] of [
+    [tag(3), stableBuild],
+    [tag(4), tag(7)]
+  ]) {
+    await prepare(next, { buildVersion })
+    await api(endpoint, post)
+    const pending = await done()
+    assert.equal(pending.latest, next)
+    assert.equal(pending.publishable, true)
+    await action('publish', next)
+    const rejected = await done()
+    assert.equal(rejected.status, 'failed')
+    assert.match(rejected.message, /构建号/)
+    assert.equal(rejected.siteVersion, tag(1))
+    assert.deepEqual(await readFile(activePointer), published.pointer)
+    assert.deepEqual((await distribution.publicLauncher()).archive, published.bound)
+    await unchanged()
+  }
+  console.log('PASS signed beta.2 promotion, legacy and channel offers, equal and lower build rejection')
+  const automatic = await prepare(tag(5), { buildVersion: automaticBuild })
   await api(endpoint, post)
-  assert.equal((await done()).latest, tag(3))
+  assert.equal((await done()).latest, tag(5))
   await policy('idle', true)
-  await login(tag(3))
-  await wait(async () => (await api()).siteVersion === tag(3))
+  await login(tag(5))
+  await wait(async () => (await api()).siteVersion === tag(5))
+  await checkPublication(distribution, tag(5), automaticBuild, automatic.site)
   await unchanged()
   console.log(
     'PASS opted-in empty-host install and site publication, original config, game, mods, saves and backups intact'

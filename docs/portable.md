@@ -31,7 +31,7 @@ node --import tsx scripts/build-launcher.mjs generic --version $version `
   --bepinex 'D:\Build\BepInEx.zip' --out 'D:\Build\Template' --offline
 ```
 
-2. 只把模板 ZIP 放进上述便携打包器的 Release 目录。逐一核对 Host、LAN、Site 三个 ZIP 的内容、版本、隐私、许可和 SHA-256。检查控制台、LAN 程序和 `shared/update-key.json` 绑定相同的发行公钥。模板不含 `site.json`。
+2. 从最新发布记录接续构建，随版本提交自动更新的 `launcher/build-sequence.json`。正式版也要继承上一个 Beta 的构建号记录。签名机和验证机均使用这次提交。只把模板 ZIP 放进上述便携打包器的 Release 目录。逐一核对 Host、LAN、Site 三个 ZIP 的内容、版本、隐私、许可和 SHA-256。检查控制台、LAN 程序和 `shared/update-key.json` 绑定相同的发行公钥。模板不含 `site.json`。
 3. 用独立的发布身份签发。示例需要 Windows PowerShell 的后继版本 PowerShell 7.2+ 和当前用户的不可导出 Windows CNG P-256 签名密钥。脚本只接受与源码公钥一致的密钥，三个摘要填入独立复核的结果。自行建服无需持有此密钥。维护自己分支的发行渠道时，请独立管理密钥、仓库下载地址与客户端信任配置。
 
 ```powershell

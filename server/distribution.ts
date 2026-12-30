@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { PublicLauncher } from '../shared/portal.js'
 import type { LauncherChannel } from '../shared/launcher.js'
 import type { Control } from './control.js'
-import { bindSiteArchive } from './siteArchive.js'
+import { bindSiteProgram } from './siteArchive.js'
 import { compareVersions, decode, displayVersion, stableVersion, verifyAsset, verifyStable } from './upgrades/stable.js'
 import { room } from './upgrades/slots.js'
 import { Problem } from './config.js'
@@ -53,7 +53,8 @@ function verifiedPointer(bytes: Buffer, signing: KeyObject) {
   return parseJSON(raw)
 }
 export const launcherMeta = z.strictObject({
-  version,
+  version: stableVersion,
+  displayVersion: stableVersion.optional(),
   size: z
     .number()
     .int()
@@ -206,13 +207,14 @@ export class Distribution {
     if (route && route.origin !== publicOrigin) unavailable()
     const defaultChannel = route?.defaultChannel ?? 'stable'
     const selected = requested === 'follow' ? defaultChannel : requested
-    let label = launch.version
+    let label = launch.displayVersion ?? launch.version
     const active = await read(await safe(dir, programFile), 4096)
     if (active) {
       const program = siteProgram.parse(verifiedPointer(active, signing))
       if (program.origin !== publicOrigin) unavailable()
       const stable = stableVersion.parse(program.displayVersion ?? program.version)
       if (compareVersions(stable, label) > 0) {
+        if (compareVersions(program.version, launch.version) <= 0) unavailable()
         label = stable
         launch.version = program.version
         launch.sha256 = program.sha256
@@ -458,9 +460,25 @@ export class Distribution {
       throw new Problem(409, 'UPDATE', '站点已是相同或更高版本。')
     const issuer = await this.admissionIssuer()
     if (issuer.origin !== before.origin || issuer.publicKey !== before.publicKey) unavailable()
-    const bytes = await bindSiteArchive(generic, issuer, release.version)
+    const { archive: bytes, buildVersion } = await bindSiteProgram(generic, issuer, release.version)
+    // A user may have installed either channel, even if the host now defaults to stable.
+    const checkBuild = async (site: typeof before) => {
+      const builds = [site.launch.version]
+      if (site.active) builds.push(siteProgram.parse(verifiedPointer(site.active, site.signing)).version)
+      const candidate = await read(await safe(site.dir, 'beta-program.json'), 4096)
+      if (candidate) {
+        const beta = siteProgram.parse(verifiedPointer(candidate, site.signing))
+        if (beta.origin !== site.origin || !beta.displayVersion?.includes('-beta.')) unavailable()
+        if (compareVersions(release.version, beta.displayVersion) <= 0)
+          throw new Problem(409, 'UPDATE', '本站已有更高版本的 Beta，请先核对发布顺序。')
+        builds.push(beta.version)
+      }
+      if (builds.some(v => compareVersions(buildVersion, v) <= 0))
+        throw new Problem(409, 'UPDATE', '新构建号必须高于本站已发布的所有启动器构建号。')
+    }
+    await checkBuild(before)
     const program = siteProgram.parse({
-      kind: 'zhuguang-local-program-v1', version: release.version, origin: issuer.origin,
+      kind: 'zhuguang-local-program-v1', version: buildVersion, displayVersion: release.version, origin: issuer.origin,
       sha256: sha(bytes), size: bytes.length
     })
     const pointer = await safe(before.dir, programFile)
@@ -474,10 +492,12 @@ export class Distribution {
       if (snapshot.length !== bytes.length) unavailable()
       const current = await this.release('stable')
       if (current.identity !== before.identity || current.launch.catalog !== before.launch.catalog) unavailable()
+      await checkBuild(current)
       await atomic(pointer, fresh)
       try {
         const after = await this.launcherRelease('stable')
-        if (after.launch.sha256 !== program.sha256 || after.publicKey !== before.publicKey) unavailable()
+        if (after.launch.sha256 !== program.sha256 || after.publicKey !== before.publicKey ||
+            after.launch.version !== buildVersion || after.label !== release.version) unavailable()
         await this.verifiedArchive(after)
       } catch (err) {
         if ((await read(pointer, 4096))?.equals(fresh)) {

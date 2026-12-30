@@ -10,6 +10,7 @@ import { clientArchive, unzip } from '../../server/addons/archive.ts'
 import { checksum, fail, key, packageId, parseJSON, read, safeName, sha, version } from '../../server/addons/files.ts'
 import { exportProblems } from '../../server/addons/inventory.ts'
 import { binary } from '../../server/addons/loader.ts'
+import { stableVersion } from '../../server/upgrades/stable.ts'
 import { Distribution } from '../../server/distribution.ts'
 
 const MiB = 1024 ** 2
@@ -198,11 +199,12 @@ export async function prepare(configPath, rulesPath) {
   }
 }
 
-export function releaseFiles(inputs, versionText, archive) {
-  if (!version.safeParse(versionText).success || versionText.split('.').some(v => Number(v) > 65534))
-    fail('启动器版本必须包含三段 0 到 65534 之间的整数。')
+export function releaseFiles(inputs, versionText, archive, buildVersion = versionText) {
+  if (!stableVersion.safeParse(versionText).success || !stableVersion.safeParse(buildVersion).success)
+    fail('正式版版本号和内部构建号都必须包含三段 0 到 65534 之间的整数。')
   if (!archive.length || archive.length > 192 * MiB) fail('启动器归档大小超限。')
-  const meta = { version: versionText, size: archive.length, sha256: sha(archive), catalog: inputs.catalogHash }
+  const meta = { version: buildVersion, ...buildVersion !== versionText && { displayVersion: versionText },
+    size: archive.length, sha256: sha(archive), catalog: inputs.catalogHash }
   return new Map([...inputs.assets, ['launcher.zip', archive],
     ['release.json', Buffer.from(JSON.stringify(meta, null, 2) + '\n')]])
 }
@@ -247,8 +249,11 @@ export async function verifyFeed(inputs, files, scratch) {
     return parseJSON(raw)
   }
   const offer = signed(await service.launcherUpdate())
+  const meta = parseJSON(files.get('release.json'))
+  const route = signed(await service.launcherUpdate(undefined, 'stable'))
   if (offer.origin !== origin || offer.sha256 !== sha(files.get('launcher.zip')) ||
-      offer.version !== parseJSON(files.get('release.json')).version ||
+      offer.version !== meta.version || route.displayVersion !== (meta.displayVersion ?? meta.version) ||
+      signed(Buffer.from(JSON.stringify(route.offer))).version !== meta.version ||
       !files.get('launcher.zip').equals(await service.launcherUpdate(offer.sha256)))
     fail('启动器更新与发行文件不一致。')
   const { packages } = signed(await service.manifest())

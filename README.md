@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>《戴森球计划》Nebula 联机工具</strong><br>
-  前瞻版 1.6.4-beta.1 · 下方下载为正式版 1.6.3 · Windows x64
+  前瞻版 1.6.4-beta.2 · 下方下载为正式版 1.6.3 · Windows x64
 </p>
 
 <p align="center">

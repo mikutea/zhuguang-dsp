@@ -13,7 +13,7 @@ export * from './vault.js'
 export * from './alerts.js'
 export * from './performance.js'
 
-export const version = '1.6.4-beta.1'
+export const version = '1.6.4-beta.2'
 export const pages = {
   overview: '总览',
   players: '玩家',

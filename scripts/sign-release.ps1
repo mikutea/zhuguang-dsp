@@ -35,6 +35,24 @@ foreach ($label in $expected.Keys) {
         $asset.Length -lt 1 -or $asset.Length -gt 192MB) { throw "Invalid archive $label" }
     $sha=(Get-FileHash -LiteralPath $asset.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($sha -ine $expected[$label]) { throw "Unreviewed archive $label" }
+    if ($label -eq 'Site') {
+        # The signed archive digest covers both values. Do not change the stable manifest schema.
+        $sequence=Get-Content -LiteralPath (Join-Path $repo 'launcher\build-sequence.json') -Raw | ConvertFrom-Json
+        $zip=[IO.Compression.ZipFile]::OpenRead($asset.FullName)
+        try {
+            $markers=@($zip.Entries | Where-Object FullName -CEQ 'site-template.json')
+            if ($markers.Count -ne 1 -or $markers[0].Length -gt 512) { throw 'Invalid Site marker.' }
+            $reader=[IO.StreamReader]::new($markers[0].Open(),[Text.UTF8Encoding]::new($false,$true))
+            try { $marker=$reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            if ($sequence.schema -ne 1 -or $sequence.version -cne $version -or
+                $marker.schema -ne 2 -or $marker.kind -cne 'zhuguang-site-win-x64' -or
+                $marker.version -cne $version -or $marker.buildVersion -cne $sequence.buildVersion -or
+                $marker.buildVersion -cnotmatch '^(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){2}$' -or
+                @($marker.buildVersion.Split('.') | Where-Object { [int]$_ -gt 65534 }).Count) {
+                throw 'Site version or build does not match the release ledger.'
+            }
+        } finally { $zip.Dispose() }
+    }
     $items[$label.ToLowerInvariant()]=[ordered]@{name=$name;size=$asset.Length;sha256=$sha}
     $lines+="$sha  $name"
 }

@@ -43,6 +43,10 @@ for (const [kind, asset] of Object.entries(info.assets)) {
   } else if (kind === 'site') {
     const files = await inspectSiteArchive(raw, version)
     assert(!files.has('site.json'))
+    const marker = JSON.parse(files.get('site-template.json'))
+    const sequence = JSON.parse(await readFile(new URL('../launcher/build-sequence.json', import.meta.url)))
+    assert.equal(marker.schema, 2)
+    assert.deepEqual(sequence, { schema: 1, version, buildVersion: marker.buildVersion })
     console.log('Site', version, files.size, 'generic files, no publisher binding')
   } else {
     const files = await unzip(raw, 192 * 1024 ** 2)

@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, unlink, write
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
+import { main as buildLauncher } from '../../scripts/build-launcher.mjs'
 import { Api, BepInEx, Nebula } from '../../server/addons/catalog.ts'
 import { buildProfile, unzip, zip } from '../../server/addons/archive.ts'
 import { sha } from '../../server/addons/files.ts'
@@ -265,8 +266,13 @@ test('offline Windows single-file build, stage, verify, tamper and refuse overwr
   assert.equal(pin.status, 0, pin.stderr)
   const out = join(root, 'stage')
   const args = ['--config', configFile, '--rules', rulesFile, '--out', out, '--pin', pin.stdout.trim()]
-  const build = cliCall('build', ...args, '--version', '1.6.3', '--offline')
-  assert.equal(build.status, 0, build.stdout + build.stderr)
+  const sequence = join(root, 'test-sequence.json')
+  await writeFile(sequence, JSON.stringify({schema: 1, version: '1.6.3-beta.1', buildVersion: '1.6.5'}))
+  await buildLauncher(['build', ...args, '--version', '1.6.3', '--offline'], sequence)
+  assert.deepEqual(JSON.parse(await readFile(sequence)), {schema: 1, version: '1.6.3', buildVersion: '1.6.6'})
+  const record = JSON.parse(await readFile(join(out, 'build.json')))
+  assert.equal(record.version, '1.6.3')
+  assert.equal(record.buildVersion, '1.6.6')
   const dir = join(out, 'launcher-release')
   assert.ok(!(await readdir(dir)).includes('signing.key'))
   const members = await unzip(await readFile(join(dir, 'launcher.zip')), 272 * 1024 ** 2)
@@ -281,7 +287,7 @@ test('offline Windows single-file build, stage, verify, tamper and refuse overwr
   // Neither the server nor the Windows host contacts the network or starts the game.
   const input = await prepare(configFile, rulesFile)
   const archive = await readFile(join(dir, 'launcher.zip'))
-  await writeRelease(root, releaseFiles(input, '1.6.3', archive))
+  await writeRelease(root, releaseFiles(input, record.version, archive, record.buildVersion))
   await writeFile(join(root, 'launcher-release/signing.key'), secret, { flag: 'wx', mode: 0o600 })
   const preview = previewDistribution(input, root)
   const { publicKey } = await preview.status()

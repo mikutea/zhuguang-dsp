@@ -225,10 +225,17 @@ Windows 用户的 DPAPI 保护原邀请和站点身份记录。解除个人邀�
 
 ### 发布维护者生成通用包
 
+每次从最新发行提交开始，包含 `launcher/build-sequence.json`。从前瞻分支转正式版时，一起带上该文件。用同一份工作目录依次构建，不要让多台机器从各自的旧副本独立发号。
+
+只填写公开版本。`generic` 和固定站点的 `build` 在校验通过后、写出发行包前自动保存新构建号。每个更高的公开版本分配下一个三段数字，包括同一版本的 Beta 转正式版。公开版本跨大版本时内部号也只增加一次。同一公开版本重试沿用原号，已发布的包有变动请发新版本。将更新后的记录与本次源码一起提交。丢失记录时从最新发行提交恢复。若异常退出遗留 `.lock`，先核对构建进程、记录和输出，再处理遗留锁。
+
+新版 Site 模板同时记录 `version`（公开版本）与 `buildVersion`（内部号）。原有 `site.json` 和旧更新协议中的 `version` 继续使用内部号。新控制台兼容旧模板。旧控制台须先升级，再导入新版 Site 包。站点在发布正式版前会核对两个通道已用的构建号，拒绝重复号和回退。
+
 以下命令无需站点配置和私钥。`--out` 使用源码树以外尚不存在的输出目录，父目录须已存在。生成的通用 ZIP 仍须进入正式发行的签名清单才能导入控制台。
 
 ```powershell
-node --import tsx scripts/build-launcher.mjs generic --version 1.6.3 --bepinex 'C:\BuildInputs\xiaoye97-BepInEx-5.4.17.zip' --out 'C:\BuildOutputs\site-1.6.3' --offline
+$version = (Get-Content -LiteralPath .\package.json -Raw | ConvertFrom-Json).version
+node --import tsx scripts/build-launcher.mjs generic --version $version --bepinex 'C:\BuildInputs\xiaoye97-BepInEx-5.4.17.zip' --out "C:\BuildOutputs\site-$version" --offline
 ```
 
 ### 本地回归

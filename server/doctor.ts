@@ -109,7 +109,8 @@ export async function diagnose(file: string, build?: string) {
       if (build) {
         const info = parseJSON(await bytes(build,4096)) as Record<string,unknown>
         const pin = sha(createPublicKey(key).export({type:'spki',format:'der'}))
-        if (info.pin !== pin || info.origin !== publicOrigin || info.version !== m.version || info.sha256 !== m.sha256)
+        if (info.pin !== pin || info.origin !== publicOrigin || info.version !== (m.displayVersion ?? m.version) ||
+            (info.buildVersion ?? info.version) !== m.version || info.sha256 !== m.sha256)
           note('build','error','本次发布记录与来源、版本、包摘要或签名公钥不符。')
         else note('build','ok','构建记录与站点来源、版本、摘要和签名公钥相符。')
       } else note('build','info','提供 --build 指向受信任的 build.json 可核对构建时的站点和公钥。')

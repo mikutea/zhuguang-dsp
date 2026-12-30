@@ -1,8 +1,8 @@
 import { zip } from '../addons/archive.js'
 import { siteTemplate } from '../siteArchive.js'
 
-export function genericSiteArchive(version: string) {
-  const image = Buffer.from('inert launcher fixture ' + version)
+export function genericSiteArchive(version: string, buildVersion?: string) {
+  const image = Buffer.from('inert launcher fixture ' + version + (buildVersion === undefined ? '' : ' ' + buildVersion))
   const notices = [
     'UnityDoorstop.md', 'Earth.md', 'react.txt', 'react-dom.txt', 'scheduler.txt', 'lucide-react.txt',
     'Microsoft.Web.WebView2-LICENSE.txt', 'Microsoft.Web.WebView2-NOTICE.txt',
@@ -15,6 +15,6 @@ export function genericSiteArchive(version: string) {
     '先读我.txt': 'fixture',
     'LICENSE.txt': 'fixture',
     ...Object.fromEntries(notices.map(name => ['licenses/' + name, name])),
-    'site-template.json': siteTemplate(image, version)
+    'site-template.json': siteTemplate(image, version, buildVersion)
   })
 }
